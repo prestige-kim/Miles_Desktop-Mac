@@ -46,7 +46,7 @@ mod app {
 #   0.0.0.0:47800    모든 네트워크 (같은 공유기의 다른 기기도 접속 시도 가능)
 listen = netbird:47800
 
-# 접속을 허용할 기기 (쉼표로 구분). Tailscale 기기 이름 또는 100.x.y.z 주소
+# 접속을 허용할 기기 (쉼표로 구분). NetBird 기기 이름(fqdn 첫 부분) 또는 100.x.y.z 주소
 # 비워 두면 접속 키만 맞으면 어느 기기든 허용. 예: allow = mac-air, 100.64.0.2
 allow =
 
@@ -273,7 +273,7 @@ ctrl_as_command = false
             std::process::exit(1);
         }
         let flag = Arc::new(disabled_flag());
-        let gate = Arc::new(security::AllowGate::with_tailscale(security::AllowList::parse(&cfg.string_or("allow", ""))));
+        let gate = Arc::new(security::AllowGate::with_netbird(security::AllowList::parse(&cfg.string_or("allow", ""))));
         let port = match &listen {
             Listen::Netbird(p) => *p,
             Listen::Addr(a) => a.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(miles_common::DEFAULT_PORT),

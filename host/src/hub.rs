@@ -163,26 +163,15 @@ impl Hub {
     }
 }
 
-/// 주소 → Tailscale 기기 이름 (관리 페이지에 보이는 이름). 모르면 주소 그대로
+/// 주소 → NetBird 기기 이름 (fqdn 첫 부분, 예: mac-air). 모르면 주소 그대로
 pub fn device_name(ip: std::net::IpAddr) -> String {
     if ip.is_loopback() {
         return "이 PC".into();
     }
-    let ip_s = ip.to_string();
-    let Some(mut cmd) = crate::platform::sys::tailscale_command() else { return ip_s };
-    let Ok(out) = cmd.args(["status", "--json"]).output() else { return ip_s };
-    let Ok(j) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { return ip_s };
-    let peers = j["Peer"].as_object().into_iter().flat_map(|m| m.values());
-    for n in peers {
-        let has = n["TailscaleIPs"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str() == Some(&ip_s)));
-        if has {
-            let first = n["DNSName"].as_str().unwrap_or("").split('.').next().unwrap_or("");
-            if !first.is_empty() {
-                return first.to_string();
-            }
-        }
-    }
-    ip_s
+    miles_common::netbird::status()
+        .ok()
+        .and_then(|s| s.name_of(ip).map(str::to_string))
+        .unwrap_or_else(|| ip.to_string())
 }
 
 fn esc(s: &str) -> String {

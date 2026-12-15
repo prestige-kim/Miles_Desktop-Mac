@@ -2,7 +2,7 @@
 //! - `capture`: `Monitor`, `Capturer`, `enumerate_monitors`, `virtual_desktop`
 //! - `input`: `Injector` (윈도우 스캔코드 기준 키 입력, 마우스, 휠)
 //! - `clipboard`: `run` (텍스트 클립보드 동기화 스레드)
-//! - `sys`: 프로세스 설정, 절전 방지, 상태 폴더, 중복 실행 확인, 컴퓨터 이름, tailscale 명령
+//! - `sys`: 프로세스 설정, 절전 방지, 상태 폴더, 중복 실행 확인, 컴퓨터 이름
 //! - `H264`: 하드웨어/소프트웨어 H.264 인코더
 
 use std::path::{Path, PathBuf};

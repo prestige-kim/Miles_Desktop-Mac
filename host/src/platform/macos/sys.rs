@@ -169,19 +169,6 @@ pub fn host_name() -> String {
         .unwrap_or_else(|| "Mac".into())
 }
 
-pub fn tailscale_command() -> Option<Command> {
-    let app = PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
-    if app.exists() {
-        return Some(Command::new(app));
-    }
-    for p in ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"] {
-        if std::path::Path::new(p).exists() {
-            return Some(Command::new(p));
-        }
-    }
-    None
-}
-
 /// 로그(launchd 가 덧붙이기 모드로 연 표준 출력)가 너무 커지면 마지막 부분만 .old.log 로 남기고 비운다.
 /// 덧붙이기 모드라 길이를 0 으로 줄여도 이후 기록은 처음부터 이어진다.
 pub fn trim_log(state_dir: &std::path::Path) {

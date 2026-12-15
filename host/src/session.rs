@@ -206,7 +206,7 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub, key
             }
             Claim::Busy => {
                 waited = true;
-                // 대기 이유가 바뀔 때만 안내를 다시 보낸다 (기기 이름 조회는 tailscale 실행이 필요해서)
+                // 대기 이유가 바뀔 때만 안내를 다시 보낸다 (기기 이름 조회는 netbird 실행이 필요해서)
                 let holder = if local_busy { None } else { hub.holder() };
                 let reason = (local_busy, holder);
                 if last_reason != Some(reason) {
