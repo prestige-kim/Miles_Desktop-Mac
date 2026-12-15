@@ -1,4 +1,5 @@
-//! 호스트 보안 설정: 접속 범위(listen), 설정 파일 이전, 접속 허용 목록(allow), 인증 실패 제한, 접속 키 검사.
+//! 호스트 보안 설정: 접속 범위(listen), 설정 파일 이전, 접속 허용 목록(allow), 인증 실패 제한, 접속 키 검사,
+//! 비밀값(접속 키) 파일 권한.
 //!
 //! 여기 있는 함수는 파일·네트워크를 직접 다루지 않는 것이 많아서 단위 테스트로 확인한다.
 
@@ -127,7 +128,8 @@ pub fn migrate_listen_file(config: &Path) -> Vec<String> {
         )],
         ListenMigration::Migrated { text: new_text, old, new } => {
             let bak = backup_path(config);
-            if let Err(e) = std::fs::copy(config, &bak) {
+            // 백업에도 접속 키가 들어 있으므로 0600
+            if let Err(e) = std::fs::read(config).and_then(|orig| write_private(&bak, &orig)) {
                 return vec![format!("보안 경고: listen = {old} 인데 백업({})을 만들지 못해 그대로 둡니다: {e}", bak.display())];
             }
             if let Err(e) = crate::security::write_private(config, new_text.as_bytes()) {
@@ -141,9 +143,64 @@ pub fn migrate_listen_file(config: &Path) -> Vec<String> {
     }
 }
 
-/// 파일 쓰기 (지금은 그대로 쓴다. 권한 강제는 비밀값 보관 항목에서 추가)
+// ---------------------------------------------------------------- 비밀값 보관
+
+/// 나만 읽고 쓸 수 있게 (rw-------)
+pub const PRIVATE_MODE: u32 = 0o600;
+
+/// 접속 키가 든 파일 쓰기: 처음부터 0600 으로 만든 임시 파일에 쓰고 바꿔 넣는다
+/// (잠깐이라도 다른 사용자가 읽을 수 있는 순간이 없고, 쓰다 끊겨도 반쯤 쓴 파일이 남지 않는다).
 pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, data)
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    drop(f);
+    // umask 와 상관없이 정확히 0600
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
+    std::fs::rename(&tmp, path)
+}
+
+/// 파일 권한이 0600 보다 넓으면 0600 으로 고친다. 고쳤으면 예전 권한(8진수)을 돌려준다
+pub fn ensure_private(path: &Path) -> std::io::Result<Option<u32>> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path)?.permissions().mode() & 0o777;
+    if mode & !PRIVATE_MODE == 0 {
+        return Ok(None);
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
+    Ok(Some(mode))
+}
+
+/// 설정 텍스트에서 `key = ...` 줄만 새 키로 바꾼다 (keyframe 같은 다른 항목, 주석은 그대로). 없으면 덧붙인다
+pub fn replace_key_line(text: &str, key: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut replaced = false;
+    for line in text.lines() {
+        let is_key = !replaced && split_line(line).is_some_and(|(k, _)| k == "key");
+        if is_key {
+            out.push_str(&format!("key = \"{key}\"\n"));
+            replaced = true;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if !replaced {
+        out.push_str(&format!("key = \"{key}\"\n"));
+    }
+    out
+}
+
+/// 설정 파일의 접속 키를 바꾼다 (파일은 0600)
+pub fn write_key(path: &Path, key: &str) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    write_private(path, replace_key_line(&text, key).as_bytes())
 }
 
 // ---------------------------------------------------------------- 접속 허용 목록
@@ -569,5 +626,72 @@ mod tests {
         assert!(check_key("한글로된아주긴접속키입니다열여섯").is_ok(), "바이트가 아니라 글자 수로 센다 (16자)");
         assert!(check_key("한글로된긴접속키입니다열다섯").is_err(), "16자 미만 (14자)");
         assert!(!is_generated_key("ABCDE-FGHJK-LMNPQ-RSTU0"), "0 은 생성 문자에 없음");
+    }
+
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("miles-sec-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn write_private_is_0600_even_over_a_wide_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp_dir("perm");
+        let p = d.join("host.conf");
+        write_private(&p, b"key = \"A\"\n").unwrap();
+        assert_eq!(mode(&p), 0o600);
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&p, b"key = \"B\"\n").unwrap();
+        assert_eq!(mode(&p), 0o600);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "key = \"B\"\n");
+        assert!(!d.join("host.conf.tmp").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ensure_private_fixes_wide_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp_dir("ensure");
+        let p = d.join("host.conf");
+        std::fs::write(&p, "x").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(ensure_private(&p).unwrap(), Some(0o644));
+        assert_eq!(mode(&p), 0o600);
+        assert_eq!(ensure_private(&p).unwrap(), None, "이미 0600 이면 그대로");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(ensure_private(&p).unwrap(), None, "더 좁은 권한은 건드리지 않음");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn replace_key_line_touches_only_key() {
+        let text = "# key = \"old-comment\"\nkeyframe_interval = 120\nkey_hint = x\n  KEY = \"OLD\" # 주석\nlisten = tailscale:47800\n";
+        let out = replace_key_line(text, "NEW");
+        assert_eq!(
+            out,
+            "# key = \"old-comment\"\nkeyframe_interval = 120\nkey_hint = x\nkey = \"NEW\"\nlisten = tailscale:47800\n"
+        );
+        // key 줄이 없으면 덧붙인다
+        assert_eq!(replace_key_line("keyframe = 1\n", "N"), "keyframe = 1\nkey = \"N\"\n");
+    }
+
+    #[test]
+    fn write_key_and_backup_are_private() {
+        let d = tmp_dir("wkey");
+        let p = d.join("host.conf");
+        std::fs::write(&p, "listen = 0.0.0.0:47800\nkey = \"K\"\n").unwrap();
+        write_key(&p, "NEW-KEY").unwrap();
+        assert_eq!(mode(&p), 0o600);
+        assert!(std::fs::read_to_string(&p).unwrap().contains("key = \"NEW-KEY\""));
+        migrate_listen_file(&p);
+        assert_eq!(mode(&backup_path(&p)), 0o600, ".bak 에도 키가 있으므로 0600");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

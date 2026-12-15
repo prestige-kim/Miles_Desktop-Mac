@@ -22,7 +22,7 @@ fn main() {
 mod app {
     use std::io::ErrorKind;
     use std::net::{IpAddr, TcpListener, UdpSocket};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -114,25 +114,6 @@ ctrl_as_command = false
         }
     }
 
-    fn write_key(path: &Path, key: &str) -> std::io::Result<()> {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        let mut out = String::new();
-        let mut replaced = false;
-        for line in text.lines() {
-            if line.trim_start().starts_with("key") && line.contains('=') && !replaced {
-                out.push_str(&format!("key = \"{key}\"\n"));
-                replaced = true;
-            } else {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-        if !replaced {
-            out.push_str(&format!("key = \"{key}\"\n"));
-        }
-        std::fs::write(path, out)
-    }
-
     /// Miles Desktop 대시보드가 만드는 '꺼짐' 표시 파일.
     /// 관리자 권한 없이 켜고 끌 수 있도록 사용자 상태 폴더에 둔다
     /// (~/Library/Application Support/Miles_Desktop).
@@ -200,7 +181,7 @@ ctrl_as_command = false
                 let _ = std::fs::create_dir_all(dir);
             }
             let text = DEFAULT_CONFIG.replace("__KEY__", &secure::generate_key());
-            if let Err(e) = std::fs::write(&config_path, text) {
+            if let Err(e) = security::write_private(&config_path, text.as_bytes()) {
                 eprintln!("설정 파일을 만들 수 없습니다 ({}): {e}", config_path.display());
                 std::process::exit(1);
             }
@@ -208,15 +189,22 @@ ctrl_as_command = false
         }
         if args.iter().any(|a| a == "--new-key") {
             let key = secure::generate_key();
-            match write_key(&config_path, &key) {
+            match security::write_key(&config_path, &key) {
                 Ok(()) => println!("새 접속 키: {key}\n(클라이언트 설정의 key 도 바꿔주세요)"),
                 Err(e) => eprintln!("키 저장 실패: {e}"),
             }
             return;
         }
 
+        // 설정 파일에는 접속 키가 있다: 권한이 0600 보다 넓으면 고친다
+        let mut security_notes = Vec::new();
+        for p in [config_path.clone(), security::backup_path(&config_path)] {
+            if let Ok(Some(old)) = security::ensure_private(&p) {
+                security_notes.push(format!("보안: {} 의 권한을 {old:o} 에서 600 으로 고쳤습니다 (접속 키 보호)", p.display()));
+            }
+        }
         // listen = 0.0.0.0 이던 예전 설정은 한 번만 tailscale:<포트> 로 옮긴다 (원본은 .bak)
-        let security_notes = security::migrate_listen_file(&config_path);
+        security_notes.extend(security::migrate_listen_file(&config_path));
         for n in &security_notes {
             println!("⚠ {n}");
         }
