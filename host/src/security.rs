@@ -17,6 +17,9 @@ pub const DEFAULT_LISTEN: &str = "netbird:47800";
 /// 설정 파일을 한 번 이전했다는 표시 (사용자가 다시 0.0.0.0 으로 바꾸면 경고만 하고 또 바꾸지 않는다)
 const MIGRATED_MARK: &str = "# miles-migrated: listen";
 
+/// listen = tailscale:<포트> 를 netbird:<포트> 로 한 번 이전했다는 표시
+const NETBIRD_MARK: &str = "# miles-migrated: netbird";
+
 /// 설정의 listen 값
 #[derive(Debug, PartialEq)]
 pub enum Listen {
@@ -74,72 +77,112 @@ pub enum ListenMigration {
     Migrated { text: String, old: String, new: String },
     /// 이미 한 번 이전했는데 사용자가 다시 모든 네트워크로 바꿈: 경고만
     WarnOnly { value: String },
+    /// 이미 netbird 로 이전했는데 사용자가 다시 tailscale 로 바꿈: 지원하지 않는다고 알리기만
+    Unsupported { value: String },
 }
 
-/// 설정 텍스트의 listen 이 0.0.0.0 이면 netbird:<포트> 로 바꾼 텍스트를 만든다 (한 번만).
-pub fn migrate_listen_text(text: &str) -> ListenMigration {
-    let already = text.lines().any(|l| l.trim_start().starts_with(MIGRATED_MARK));
-    let mut out = Vec::new();
-    let mut found: Option<(String, String)> = None;
-    for line in text.lines() {
-        if found.is_none() {
-            if let Some((k, v)) = split_line(line) {
-                if k == "listen" {
-                    if let Some(port) = is_wildcard(&parse_listen(&v)) {
-                        if already {
-                            return ListenMigration::WarnOnly { value: v };
-                        }
-                        let new = format!("netbird:{port}");
-                        out.push(format!("{MIGRATED_MARK} {v} → {new} (원본: .bak)"));
-                        out.push(format!("listen = {new}"));
-                        found = Some((v, new));
-                        continue;
-                    }
-                }
-            }
-        }
-        out.push(line.to_string());
+/// 예전 Tailscale 모드 값이면 포트 (`tailscale`, `tailscale:5000`)
+fn tailscale_port(v: &str) -> Option<u16> {
+    let v = v.trim();
+    if v.eq_ignore_ascii_case("tailscale") {
+        return Some(DEFAULT_PORT);
     }
-    match found {
-        Some((old, new)) => {
-            let mut text = out.join("\n");
-            text.push('\n');
-            ListenMigration::Migrated { text, old, new }
+    let (head, port) = v.rsplit_once(':')?;
+    head.eq_ignore_ascii_case("tailscale").then(|| port.parse().ok()).flatten()
+}
+
+/// 설정 텍스트의 listen 을 netbird:<포트> 로 바꾼 텍스트를 만든다. 각각 한 번만:
+/// - 0.0.0.0 (모든 네트워크) → netbird:<포트>
+/// - tailscale:<포트> (Tailscale 지원을 없앰) → netbird:<포트>
+///
+/// 설정 파서는 같은 키가 여러 번 나오면 마지막 줄을 쓰므로 마지막 listen 줄을 본다.
+/// `backup` 은 표시 줄에 남길 원본 파일 이름.
+pub fn migrate_listen_text(text: &str, backup: &str) -> ListenMigration {
+    let has = |mark: &str| text.lines().any(|l| l.trim_start().starts_with(mark));
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((idx, v)) =
+        lines.iter().enumerate().rev().find_map(|(i, l)| split_line(l).filter(|(k, _)| k == "listen").map(|(_, v)| (i, v)))
+    else {
+        return ListenMigration::None;
+    };
+    let (mark, port) = if let Some(port) = is_wildcard(&parse_listen(&v)) {
+        if has(MIGRATED_MARK) {
+            return ListenMigration::WarnOnly { value: v };
         }
-        None => ListenMigration::None,
+        (MIGRATED_MARK, port)
+    } else if let Some(port) = tailscale_port(&v) {
+        if has(NETBIRD_MARK) {
+            return ListenMigration::Unsupported { value: v };
+        }
+        (NETBIRD_MARK, port)
+    } else {
+        return ListenMigration::None;
+    };
+    let new = format!("netbird:{port}");
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 1);
+    for (i, line) in lines.iter().enumerate() {
+        if i == idx {
+            out.push(format!("{mark} {v} → {new} (원본: {backup})"));
+            out.push(format!("listen = {new}"));
+        } else {
+            out.push(line.to_string());
+        }
     }
+    let mut text = out.join("\n");
+    text.push('\n');
+    ListenMigration::Migrated { text, old: v, new }
 }
 
-/// `<설정 파일>.bak`
-pub fn backup_path(config: &Path) -> PathBuf {
-    let mut s = config.as_os_str().to_owned();
-    s.push(".bak");
-    PathBuf::from(s)
+/// 백업 파일 자리: `.bak`, `.bak.1` … `.bak.9`. 이전할 때 이미 있는 백업은 덮어쓰지 않고 다음 자리를 쓴다
+pub fn backup_paths(config: &Path) -> Vec<PathBuf> {
+    (0..10)
+        .map(|i| {
+            let mut s = config.as_os_str().to_owned();
+            s.push(if i == 0 { ".bak".to_string() } else { format!(".bak.{i}") });
+            PathBuf::from(s)
+        })
+        .collect()
 }
 
-/// 설정 파일의 listen 을 이전한다. 원본은 .bak 으로 남긴다.
+/// 설정 파일의 listen 을 이전한다. 원본은 비어 있는 백업 자리(.bak …)에 0600 으로 남긴다.
 /// 반환: 대시보드 활동 기록에 남길 문장들 (경고)
 pub fn migrate_listen_file(config: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(config) else { return Vec::new() };
-    match migrate_listen_text(&text) {
-        ListenMigration::None => Vec::new(),
+    let Ok(orig) = std::fs::read(config) else { return Vec::new() };
+    let text = String::from_utf8_lossy(&orig);
+    let Some(bak) = backup_paths(config).into_iter().find(|p| !p.exists()) else {
+        return match migrate_listen_text(&text, "") {
+            ListenMigration::Migrated { old, .. } => {
+                vec![format!("보안 경고: listen = {old} 인데 백업 자리(.bak ~ .bak.9)가 모두 차 있어 그대로 둡니다")]
+            }
+            m => migration_notes(m),
+        };
+    };
+    let name = bak.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match migrate_listen_text(&text, &name) {
+        ListenMigration::Migrated { text: new_text, old, new } => {
+            // 백업에도 접속 키가 들어 있으므로 0600
+            if let Err(e) = write_private(&bak, &orig) {
+                return vec![format!("보안 경고: listen = {old} 인데 백업({})을 만들지 못해 그대로 둡니다: {e}", bak.display())];
+            }
+            if let Err(e) = write_private(config, new_text.as_bytes()) {
+                return vec![format!("보안 경고: listen = {old} 을 바꾸지 못했습니다: {e}")];
+            }
+            let why = if tailscale_port(&old).is_some() { "Tailscale 은 더 이상 지원하지 않습니다" } else { "모든 네트워크" };
+            vec![format!("보안: listen = {old} ({why}) 이던 설정을 listen = {new} 로 바꿨습니다. 원본: {}", bak.display())]
+        }
+        m => migration_notes(m),
+    }
+}
+
+fn migration_notes(m: ListenMigration) -> Vec<String> {
+    match m {
+        ListenMigration::None | ListenMigration::Migrated { .. } => Vec::new(),
         ListenMigration::WarnOnly { value } => vec![format!(
             "보안 경고: listen = {value} 라서 같은 네트워크의 모든 기기가 접속을 시도할 수 있습니다 (netbird:포트 권장)"
         )],
-        ListenMigration::Migrated { text: new_text, old, new } => {
-            let bak = backup_path(config);
-            // 백업에도 접속 키가 들어 있으므로 0600
-            if let Err(e) = std::fs::read(config).and_then(|orig| write_private(&bak, &orig)) {
-                return vec![format!("보안 경고: listen = {old} 인데 백업({})을 만들지 못해 그대로 둡니다: {e}", bak.display())];
-            }
-            if let Err(e) = crate::security::write_private(config, new_text.as_bytes()) {
-                return vec![format!("보안 경고: listen = {old} 을 바꾸지 못했습니다: {e}")];
-            }
-            vec![format!(
-                "보안 경고: listen = {old} (모든 네트워크) 이던 설정을 listen = {new} 로 바꿨습니다. 원본: {}",
-                bak.display()
-            )]
-        }
+        ListenMigration::Unsupported { value } => vec![format!(
+            "listen = {value} 는 더 이상 지원하지 않아 접속을 받을 수 없습니다. listen = netbird:포트 로 바꾸세요"
+        )],
     }
 }
 
@@ -520,34 +563,76 @@ mod tests {
         assert_eq!(is_wildcard(&parse_listen("netbird:47800")), None);
     }
 
+    /// `<설정 파일>.bak`
+    fn backup_path(config: &Path) -> PathBuf {
+        backup_paths(config).swap_remove(0)
+    }
+
+    fn migrate(text: &str) -> ListenMigration {
+        migrate_listen_text(text, "host.conf.bak")
+    }
+
     #[test]
     fn migrates_wildcard_once_keeping_port_and_other_lines() {
         let text = "# 설정\nlisten = 0.0.0.0:5000\nkey = \"ABC\"\nlisten_note = x\n";
-        let ListenMigration::Migrated { text: out, old, new } = migrate_listen_text(text) else {
-            panic!("이전되어야 함")
-        };
+        let ListenMigration::Migrated { text: out, old, new } = migrate(text) else { panic!("이전되어야 함") };
         assert_eq!((old.as_str(), new.as_str()), ("0.0.0.0:5000", "netbird:5000"));
         assert!(out.contains("\nlisten = netbird:5000\n"));
         assert!(out.contains("key = \"ABC\"") && out.contains("listen_note = x"));
         assert!(!out.contains("listen = 0.0.0.0"));
+        assert!(out.contains("(원본: host.conf.bak)"));
         // 다시 돌려도 바뀌지 않음
-        assert_eq!(migrate_listen_text(&out), ListenMigration::None);
+        assert_eq!(migrate(&out), ListenMigration::None);
         // 사용자가 일부러 다시 0.0.0.0 으로 바꾸면 경고만
         let back = out.replace("listen = netbird:5000", "listen = 0.0.0.0:5000");
-        assert_eq!(migrate_listen_text(&back), ListenMigration::WarnOnly { value: "0.0.0.0:5000".into() });
+        assert_eq!(migrate(&back), ListenMigration::WarnOnly { value: "0.0.0.0:5000".into() });
+    }
+
+    #[test]
+    fn migrates_tailscale_once() {
+        let text = "# 접속을 받을 주소\nlisten = tailscale:47800\nallow = mac-air\nkey = \"ABC\"\n";
+        let ListenMigration::Migrated { text: out, old, new } = migrate(text) else { panic!("이전되어야 함") };
+        assert_eq!((old.as_str(), new.as_str()), ("tailscale:47800", "netbird:47800"));
+        assert_eq!(
+            out,
+            "# 접속을 받을 주소\n# miles-migrated: netbird tailscale:47800 → netbird:47800 (원본: host.conf.bak)\n\
+             listen = netbird:47800\nallow = mac-air\nkey = \"ABC\"\n"
+        );
+        assert_eq!(migrate(&out), ListenMigration::None, "두 번 옮기지 않음");
+        // 이전한 뒤 사용자가 다시 tailscale 로 적으면 바꾸지 않고 알리기만
+        let back = out.replace("listen = netbird:47800", "listen = Tailscale:5000");
+        assert_eq!(migrate(&back), ListenMigration::Unsupported { value: "Tailscale:5000".into() });
+        // 포트 없는 값, 다른 포트
+        assert!(matches!(migrate("listen = tailscale\n"), ListenMigration::Migrated { new, .. } if new == "netbird:47800"));
+        assert!(matches!(migrate("listen = tailscale:5000\n"), ListenMigration::Migrated { new, .. } if new == "netbird:5000"));
+        // 0.0.0.0 을 이전했던 설정(표시 줄 있음)도 tailscale 은 따로 한 번 이전
+        let old = "# miles-migrated: listen 0.0.0.0:47800 → tailscale:47800 (원본: .bak)\nlisten = tailscale:47800\n";
+        assert!(matches!(migrate(old), ListenMigration::Migrated { new, .. } if new == "netbird:47800"));
+    }
+
+    #[test]
+    fn uses_the_last_listen_line() {
+        // 설정 파서는 마지막 줄을 쓴다: 앞 줄이 아니라 실제로 쓰이는 줄을 바꾼다
+        let ListenMigration::Migrated { text: out, old, .. } = migrate("listen = netbird:1\nlisten = tailscale:2\n") else {
+            panic!("이전되어야 함")
+        };
+        assert_eq!(old, "tailscale:2");
+        assert!(out.starts_with("listen = netbird:1\n") && out.ends_with("listen = netbird:2\n"), "{out}");
+        assert_eq!(migrate("listen = tailscale:2\nlisten = netbird:1\n"), ListenMigration::None);
     }
 
     #[test]
     fn leaves_safe_or_commented_listen_alone() {
-        assert_eq!(migrate_listen_text("listen = netbird:47800\n"), ListenMigration::None);
-        assert_eq!(migrate_listen_text("# listen = 0.0.0.0:47800\n"), ListenMigration::None);
-        assert_eq!(migrate_listen_text("key = \"x\"\n"), ListenMigration::None);
+        assert_eq!(migrate("listen = netbird:47800\n"), ListenMigration::None);
+        assert_eq!(migrate("listen = 100.92.10.1:47800\n"), ListenMigration::None);
+        assert_eq!(migrate("# listen = 0.0.0.0:47800\n"), ListenMigration::None);
+        assert_eq!(migrate("# listen = tailscale:47800\n"), ListenMigration::None);
+        assert_eq!(migrate("key = \"x\"\n"), ListenMigration::None);
     }
 
     #[test]
     fn migrate_file_writes_backup() {
-        let dir = std::env::temp_dir().join(format!("miles-sec-migrate-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = tmp_dir("migrate");
         let conf = dir.join("host.conf");
         std::fs::write(&conf, "listen = 0.0.0.0:47800\nkey = \"K\"\n").unwrap();
         let msgs = migrate_listen_file(&conf);
@@ -555,6 +640,36 @@ mod tests {
         assert_eq!(std::fs::read_to_string(backup_path(&conf)).unwrap(), "listen = 0.0.0.0:47800\nkey = \"K\"\n");
         assert!(std::fs::read_to_string(&conf).unwrap().contains("listen = netbird:47800"));
         assert!(migrate_listen_file(&conf).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_tailscale_file_keeps_existing_backup() {
+        let dir = tmp_dir("migrate-ts");
+        let conf = dir.join("host.conf");
+        let orig = "listen = tailscale:47800\nkey = \"K\"\n";
+        std::fs::write(&conf, orig).unwrap();
+        // 0.0.0.0 이전 때 남은 백업이 이미 있음: 덮어쓰지 않는다
+        std::fs::write(backup_path(&conf), "listen = 0.0.0.0:47800\n").unwrap();
+        let msgs = migrate_listen_file(&conf);
+        assert_eq!(msgs.len(), 1, "{msgs:?}");
+        assert!(msgs[0].contains("Tailscale") && msgs[0].contains("host.conf.bak.1"), "{msgs:?}");
+        assert_eq!(std::fs::read_to_string(backup_path(&conf)).unwrap(), "listen = 0.0.0.0:47800\n");
+        let bak1 = dir.join("host.conf.bak.1");
+        assert_eq!(std::fs::read_to_string(&bak1).unwrap(), orig);
+        assert_eq!(mode(&bak1), 0o600, "백업에도 키가 있으므로 0600");
+        let now = std::fs::read_to_string(&conf).unwrap();
+        assert!(now.contains("\nlisten = netbird:47800\n") && now.contains("(원본: host.conf.bak.1)"), "{now}");
+        assert_eq!(mode(&conf), 0o600);
+        // 두 번째 시작: 아무것도 하지 않음
+        assert!(migrate_listen_file(&conf).is_empty());
+        assert!(!dir.join("host.conf.bak.2").exists());
+        // 사용자가 다시 tailscale 로 바꾸면 알리기만 하고 파일은 그대로
+        let back = now.replace("listen = netbird:47800", "listen = tailscale:47800");
+        std::fs::write(&conf, &back).unwrap();
+        let msgs = migrate_listen_file(&conf);
+        assert!(msgs.len() == 1 && msgs[0].contains("지원하지 않아"), "{msgs:?}");
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), back);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

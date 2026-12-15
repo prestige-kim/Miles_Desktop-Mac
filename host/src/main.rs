@@ -201,12 +201,12 @@ ctrl_as_command = false
 
         // 설정 파일에는 접속 키가 있다: 권한이 0600 보다 넓으면 고친다
         let mut security_notes = Vec::new();
-        for p in [config_path.clone(), security::backup_path(&config_path)] {
+        for p in std::iter::once(config_path.clone()).chain(security::backup_paths(&config_path)) {
             if let Ok(Some(old)) = security::ensure_private(&p) {
                 security_notes.push(format!("보안: {} 의 권한을 {old:o} 에서 600 으로 고쳤습니다 (접속 키 보호)", p.display()));
             }
         }
-        // listen = 0.0.0.0 이던 예전 설정은 한 번만 netbird:<포트> 로 옮긴다 (원본은 .bak)
+        // listen = 0.0.0.0 이나 tailscale:<포트> 이던 예전 설정은 한 번만 netbird:<포트> 로 옮긴다 (원본은 .bak)
         security_notes.extend(security::migrate_listen_file(&config_path));
         for n in &security_notes {
             println!("⚠ {n}");
