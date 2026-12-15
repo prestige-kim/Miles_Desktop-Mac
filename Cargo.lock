@@ -1599,7 +1599,7 @@ dependencies = [
 
 [[package]]
 name = "miles-client"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "miles-common",
  "objc2 0.6.5",
@@ -1611,7 +1611,7 @@ dependencies = [
 
 [[package]]
 name = "miles-common"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "miles-host"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "block2 0.6.2",
  "miles-common",
@@ -1631,7 +1631,7 @@ dependencies = [
 
 [[package]]
 name = "miles-panel"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "miles-common",
  "serde_json",
