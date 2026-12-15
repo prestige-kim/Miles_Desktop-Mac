@@ -113,8 +113,9 @@ mod tests {
             std::fs::write(&live, "1").unwrap();
         }
         assert!(ind.running());
-        std::thread::sleep(std::time::Duration::from_secs(9));
-        assert!(!ind.running(), "host-live 가 낡으면 끝나야 함");
+        // 마지막 갱신 뒤 5초 안에 끝나야 한다 (README: 호스트가 비정상 종료해도 5초 안에 사라짐)
+        std::thread::sleep(std::time::Duration::from_millis(4500));
+        assert!(!ind.running(), "host-live 가 낡으면 5초 안에 끝나야 함");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
