@@ -106,7 +106,7 @@ MacBook Air 설치부터 기기별 키로 첫 연결까지는 [docs/MACBOOK-AIR.
 
 단축키 (control + option + ⌘와 함께): **F** 전체 화면 · **M** 다음 모니터 · **Q** 원격 화면 창 닫기
 
-텍스트 클립보드는 양쪽으로 오갑니다. 다만 1Password, Bitwarden 같은 비밀번호 관리자가 숨김 항목(`org.nspasteboard.ConcealedType`)으로 복사한 내용은 원격 Mac으로 보내지 않습니다.
+텍스트 클립보드는 양쪽으로 오갑니다. 다만 1Password, Bitwarden, 암호 앱 같은 비밀번호 관리자가 숨김 항목(`org.nspasteboard.ConcealedType`)으로 복사한 내용은 어느 쪽에서 복사했든 상대 Mac 으로 보내지 않습니다.
 
 한/영 전환: 내 Mac에서 평소처럼(Caps Lock 등) 입력 소스를 바꾸면 원격 Mac도 같은 쪽(한국어/ABC)으로 바뀝니다. 클라이언트는 키를 누를 때와 0.3초마다 입력 소스를 확인합니다. 원격만 바꾸려면 오른쪽 ⌘를 누릅니다(원격에 Control+Space를 보냄). 따라가게 하지 않으려면 클라이언트 설정에서 `sync_input_source = false`로 둡니다.
 
