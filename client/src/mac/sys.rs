@@ -27,12 +27,31 @@ pub fn pasteboard_change_count() -> isize {
     })
 }
 
-pub fn pasteboard_text() -> Option<String> {
-    autoreleasepool(|_| {
-        let pb = general_pasteboard()?;
-        let s: Option<Retained<NSString>> = unsafe { msg_send![&pb, stringForType: NSPasteboardTypeString] };
-        s.map(|s| s.to_string())
+/// 비밀번호 관리자가 '숨김'으로 표시한 클립보드 항목 (nspasteboard.org 규약: 1Password, Bitwarden 등이 쓴다)
+pub const CONCEALED_TYPE: &str = "org.nspasteboard.ConcealedType";
+
+/// 클립보드에 이 형식이 들어 있는지
+fn has_type(pb: &AnyObject, ty: &str) -> bool {
+    let types: Option<Retained<AnyObject>> = unsafe { msg_send![pb, types] };
+    let ty = NSString::from_str(ty);
+    types.is_some_and(|t| unsafe {
+        let b: Bool = msg_send![&t, containsObject: &*ty];
+        b.as_bool()
     })
+}
+
+/// 원격으로 보낼 텍스트. 숨김 항목(비밀번호 등)은 보내지 않는다
+fn shareable_text(pb: &AnyObject) -> Option<String> {
+    if has_type(pb, CONCEALED_TYPE) {
+        miles_common::log!("클립보드: 비밀번호 관리자의 숨김 항목이라 원격으로 보내지 않습니다");
+        return None;
+    }
+    let s: Option<Retained<NSString>> = unsafe { msg_send![pb, stringForType: NSPasteboardTypeString] };
+    s.map(|s| s.to_string())
+}
+
+pub fn pasteboard_text() -> Option<String> {
+    autoreleasepool(|_| general_pasteboard().and_then(|pb| shareable_text(&pb)))
 }
 
 /// 텍스트를 클립보드에 넣고, 넣은 뒤의 변경 카운터를 반환.
@@ -66,4 +85,46 @@ pub fn begin_latency_critical_activity() -> Option<Retained<AnyObject>> {
         let reason = NSString::from_str("Miles Desktop 원격 세션");
         unsafe { msg_send![&info, beginActivityWithOptions: options, reason: &*reason] }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 시험용 클립보드 (사용자의 실제 클립보드는 건드리지 않는다)
+    fn scratch_pasteboard() -> Retained<AnyObject> {
+        let cls = class(c"NSPasteboard").unwrap();
+        let pb: Option<Retained<AnyObject>> = unsafe { msg_send![cls, pasteboardWithUniqueName] };
+        pb.unwrap()
+    }
+
+    fn put(pb: &AnyObject, text: &str, extra_type: Option<&str>) {
+        let ns = NSString::from_str(text);
+        unsafe {
+            let _: isize = msg_send![pb, clearContents];
+            let _: Bool = msg_send![pb, setString: &*ns, forType: NSPasteboardTypeString];
+            if let Some(t) = extra_type {
+                let t = NSString::from_str(t);
+                let empty = NSString::from_str("");
+                let _: Bool = msg_send![pb, setString: &*empty, forType: &*t];
+            }
+        }
+    }
+
+    #[test]
+    fn concealed_items_are_not_shared() {
+        autoreleasepool(|_| {
+            let pb = scratch_pasteboard();
+            put(&pb, "평범한 글", None);
+            assert_eq!(shareable_text(&pb).as_deref(), Some("평범한 글"));
+            put(&pb, "hunter2", Some(CONCEALED_TYPE));
+            assert_eq!(shareable_text(&pb), None, "비밀번호 관리자 항목은 보내지 않음");
+            // 다른 표시(예: 일시적 항목)는 그대로 보낸다
+            put(&pb, "임시", Some("org.nspasteboard.TransientType"));
+            assert_eq!(shareable_text(&pb).as_deref(), Some("임시"));
+            unsafe {
+                let _: () = msg_send![&pb, releaseGlobally];
+            }
+        });
+    }
 }
