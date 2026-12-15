@@ -46,6 +46,10 @@ mod app {
 #   0.0.0.0:47800    모든 네트워크 (같은 공유기의 다른 기기도 접속 시도 가능)
 listen = tailscale:47800
 
+# 접속을 허용할 기기 (쉼표로 구분). Tailscale 기기 이름 또는 100.x.y.z 주소
+# 비워 두면 접속 키만 맞으면 어느 기기든 허용. 예: allow = mac-air, 100.64.0.2
+allow =
+
 # 잠자기 방지
 #   always   공유가 켜져 있는 동안 Mac 이 잠들지 않게 한다 (화면은 꺼질 수 있음). 상시 켜 둔 Mac 용
 #   session  누가 접속해 있는 동안만 (원래 동작)
@@ -305,6 +309,7 @@ ctrl_as_command = false
             std::process::exit(1);
         }
         let flag = Arc::new(disabled_flag());
+        let gate = Arc::new(security::AllowGate::with_tailscale(security::AllowList::parse(&cfg.string_or("allow", ""))));
         let port = match &listen {
             Listen::Tailscale(p) => *p,
             Listen::Addr(a) => a.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(miles_common::DEFAULT_PORT),
@@ -337,6 +342,9 @@ ctrl_as_command = false
             for (i, w) in warnings.iter().enumerate() {
                 println!(" {}{w}", if i == 0 { "⚠ " } else { "  " });
             }
+        }
+        if gate.active() {
+            println!(" 허용 기기 : {}", cfg.string_or("allow", ""));
         }
         println!(" 켜기/끄기 : 'Miles Desktop' 대시보드");
         println!(" 꺼짐 표시 : {}", flag.display());
@@ -469,8 +477,17 @@ ctrl_as_command = false
             let psk = psk.clone();
             let hub = hub.clone();
             let limiter = limiter.clone();
+            let gate = gate.clone();
             std::thread::spawn(move || {
                 let _slot = slot;
+                // 허용 목록: 핸드셰이크(키 확인) 전에 주소로 먼저 거른다
+                if !gate.check(peer.ip()) {
+                    if gate.should_log(peer.ip()) {
+                        hub.event("blocked", format!("허용 목록에 없는 기기의 접속 거부: {}", hub::device_name(peer.ip())));
+                    }
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    return;
+                }
                 let blocked = limiter.lock().unwrap().blocked(peer.ip());
                 match secure::host_handshake(stream, &psk, blocked) {
                     Ok(ch) => {

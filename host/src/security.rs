@@ -1,8 +1,12 @@
-//! 호스트 보안 설정: 접속 범위(listen), 설정 파일 이전.
+//! 호스트 보안 설정: 접속 범위(listen), 설정 파일 이전, 접속 허용 목록(allow).
 //!
 //! 여기 있는 함수는 파일·네트워크를 직접 다루지 않는 것이 많아서 단위 테스트로 확인한다.
 
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use miles_common::DEFAULT_PORT;
 
@@ -142,6 +146,147 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, data)
 }
 
+// ---------------------------------------------------------------- 접속 허용 목록
+
+/// Tailscale 의 기기 하나: 이름들(DNS 이름 첫 부분, HostName)과 주소들
+#[derive(Debug, Clone, PartialEq)]
+pub struct TailPeer {
+    pub names: Vec<String>,
+    pub ips: Vec<IpAddr>,
+}
+
+/// `tailscale status --json` 에서 기기 목록 (자기 자신 포함)
+pub fn peers_from_status_json(json: &[u8]) -> Vec<TailPeer> {
+    let Ok(j) = serde_json::from_slice::<serde_json::Value>(json) else { return Vec::new() };
+    let one = |n: &serde_json::Value| {
+        let mut names = Vec::new();
+        if let Some(d) = n["DNSName"].as_str().and_then(|d| d.split('.').next()).filter(|d| !d.is_empty()) {
+            names.push(d.to_ascii_lowercase());
+        }
+        if let Some(h) = n["HostName"].as_str().filter(|h| !h.is_empty()) {
+            let h = h.to_ascii_lowercase();
+            if !names.contains(&h) {
+                names.push(h);
+            }
+        }
+        let ips = n["TailscaleIPs"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str()?.parse().ok()).collect())
+            .unwrap_or_default();
+        TailPeer { names, ips }
+    };
+    let mut out: Vec<TailPeer> = j["Peer"].as_object().into_iter().flat_map(|m| m.values()).map(one).collect();
+    if j["Self"].is_object() {
+        out.push(one(&j["Self"]));
+    }
+    out
+}
+
+/// 설정 `allow = 기기이름1, 기기이름2, 100.x.y.z` (비어 있으면 모두 허용)
+#[derive(Debug, Default, PartialEq)]
+pub struct AllowList {
+    names: Vec<String>,
+    ips: Vec<IpAddr>,
+}
+
+impl AllowList {
+    pub fn parse(s: &str) -> AllowList {
+        let mut a = AllowList::default();
+        for item in s.split([',', ' ']).map(str::trim).filter(|x| !x.is_empty()) {
+            match item.parse::<IpAddr>() {
+                Ok(ip) => a.ips.push(ip),
+                // "mac-air.tail1234.ts.net" 처럼 전체 이름을 써도 첫 부분으로 비교
+                Err(_) => a.names.push(item.split('.').next().unwrap_or(item).to_ascii_lowercase()),
+            }
+        }
+        a
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.ips.is_empty()
+    }
+
+    /// 주소만으로 허용되는지 (이름 조회가 필요 없는 경우)
+    pub fn allows_ip(&self, ip: IpAddr) -> bool {
+        self.ips.contains(&ip)
+    }
+
+    /// 기기 목록을 써서 허용되는지
+    pub fn allows(&self, ip: IpAddr, peers: &[TailPeer]) -> bool {
+        self.allows_ip(ip)
+            || peers.iter().any(|p| p.ips.contains(&ip) && p.names.iter().any(|n| self.names.contains(n)))
+    }
+
+    pub fn needs_lookup(&self) -> bool {
+        !self.names.is_empty()
+    }
+}
+
+/// 핸드셰이크 전에 접속한 주소를 허용 목록과 맞춰 보는 문지기.
+/// 기기 이름은 Tailscale 에 물어보고 30초 동안 기억한다. 모르는 주소가 와도 5초에 한 번만 다시 묻는다
+/// (접속 시도마다 프로세스를 띄우지 않도록).
+pub struct AllowGate {
+    list: AllowList,
+    lookup: Box<dyn Fn() -> Vec<TailPeer> + Send + Sync>,
+    cache: Mutex<Option<(Instant, Vec<TailPeer>)>>,
+    logged: Mutex<HashMap<IpAddr, Instant>>,
+}
+
+const ALLOW_CACHE_TTL: Duration = Duration::from_secs(30);
+const ALLOW_MIN_REFRESH: Duration = Duration::from_secs(5);
+
+impl AllowGate {
+    pub fn new(list: AllowList, lookup: Box<dyn Fn() -> Vec<TailPeer> + Send + Sync>) -> AllowGate {
+        AllowGate { list, lookup, cache: Mutex::new(None), logged: Mutex::new(HashMap::new()) }
+    }
+
+    /// Tailscale CLI 로 기기 목록을 얻는 문지기
+    pub fn with_tailscale(list: AllowList) -> AllowGate {
+        AllowGate::new(
+            list,
+            Box::new(|| {
+                crate::platform::sys::tailscale_command()
+                    .and_then(|mut c| c.args(["status", "--json"]).output().ok())
+                    .map(|o| peers_from_status_json(&o.stdout))
+                    .unwrap_or_default()
+            }),
+        )
+    }
+
+    pub fn active(&self) -> bool {
+        !self.list.is_empty()
+    }
+
+    pub fn check(&self, ip: IpAddr) -> bool {
+        if self.list.is_empty() || self.list.allows_ip(ip) {
+            return true;
+        }
+        if !self.list.needs_lookup() {
+            return false;
+        }
+        let mut c = self.cache.lock().unwrap();
+        let age = c.as_ref().map(|(t, _)| t.elapsed());
+        let known = c.as_ref().is_some_and(|(_, p)| p.iter().any(|p| p.ips.contains(&ip)));
+        let stale = age.is_none_or(|a| a >= ALLOW_CACHE_TTL);
+        let may_refresh = age.is_none_or(|a| a >= ALLOW_MIN_REFRESH);
+        if stale || (!known && may_refresh) {
+            *c = Some((Instant::now(), (self.lookup)()));
+        }
+        c.as_ref().is_some_and(|(_, peers)| self.list.allows(ip, peers))
+    }
+
+    /// 거부를 활동 기록에 남길지 (같은 주소는 1분에 한 번)
+    pub fn should_log(&self, ip: IpAddr) -> bool {
+        let mut m = self.logged.lock().unwrap();
+        m.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+        if m.contains_key(&ip) {
+            return false;
+        }
+        m.insert(ip, Instant::now());
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,5 +345,71 @@ mod tests {
         assert!(std::fs::read_to_string(&conf).unwrap().contains("listen = tailscale:47800"));
         assert!(migrate_listen_file(&conf).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const STATUS: &str = r#"{
+        "Self": {"DNSName": "mac-pro.tail1234.ts.net.", "HostName": "MacBook-Pro", "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"]},
+        "Peer": {
+            "nodekey:a": {"DNSName": "mac-air.tail1234.ts.net.", "HostName": "Air", "TailscaleIPs": ["100.64.0.2"]},
+            "nodekey:b": {"DNSName": "phone.tail1234.ts.net.", "HostName": "iPhone", "TailscaleIPs": ["100.64.0.3"]}
+        }
+    }"#;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn status_json_peers() {
+        let p = peers_from_status_json(STATUS.as_bytes());
+        assert_eq!(p.len(), 3);
+        let air = p.iter().find(|x| x.ips.contains(&ip("100.64.0.2"))).unwrap();
+        assert_eq!(air.names, vec!["mac-air".to_string(), "air".to_string()]);
+        assert!(peers_from_status_json(b"not json").is_empty());
+    }
+
+    #[test]
+    fn allow_list_by_name_and_ip() {
+        let peers = peers_from_status_json(STATUS.as_bytes());
+        let a = AllowList::parse("Mac-Air, 100.64.0.9");
+        assert!(a.allows(ip("100.64.0.2"), &peers), "이름으로 허용");
+        assert!(a.allows(ip("100.64.0.9"), &peers), "주소로 허용 (목록에 없어도)");
+        assert!(!a.allows(ip("100.64.0.3"), &peers), "목록에 없는 기기");
+        assert!(!a.allows(ip("192.168.0.5"), &peers));
+        // 전체 DNS 이름, HostName 도 됨
+        assert!(AllowList::parse("mac-air.tail1234.ts.net").allows(ip("100.64.0.2"), &peers));
+        assert!(AllowList::parse("iphone").allows(ip("100.64.0.3"), &peers));
+        assert!(AllowList::parse("  ").is_empty());
+    }
+
+    #[test]
+    fn allow_gate_caches_and_limits_lookups() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let gate = AllowGate::new(
+            AllowList::parse("mac-air"),
+            Box::new(move || {
+                c.fetch_add(1, Ordering::SeqCst);
+                peers_from_status_json(STATUS.as_bytes())
+            }),
+        );
+        assert!(gate.check(ip("100.64.0.2")));
+        assert!(gate.check(ip("100.64.0.2")));
+        // 모르는 주소가 계속 와도 5초 안에는 다시 묻지 않는다
+        for _ in 0..20 {
+            assert!(!gate.check(ip("100.99.0.1")));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(gate.should_log(ip("100.99.0.1")));
+        assert!(!gate.should_log(ip("100.99.0.1")), "같은 주소는 1분에 한 번만 기록");
+
+        // 주소만 있는 목록은 조회하지 않는다
+        let gate = AllowGate::new(AllowList::parse("100.64.0.2"), Box::new(|| panic!("조회하면 안 됨")));
+        assert!(gate.check(ip("100.64.0.2")));
+        assert!(!gate.check(ip("100.64.0.3")));
+        // 빈 목록 = 모두 허용
+        assert!(AllowGate::new(AllowList::default(), Box::new(Vec::new)).check(ip("1.2.3.4")));
     }
 }

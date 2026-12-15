@@ -64,6 +64,7 @@ Mac 한 대를 항상 켜 두고, 다른 Mac에서 그 화면을 원격으로 �
 | 항목 | 기본값 | 설명 |
 |---|---|---|
 | `listen` | `tailscale:47800` | `tailscale:포트` = Tailscale 주소에서만. `0.0.0.0:47800` = 모든 네트워크 |
+| `allow` | (비어 있음) | 접속을 허용할 기기. Tailscale 기기 이름이나 100.x 주소를 쉼표로 (예: `mac-air, 100.64.0.2`). 비우면 키만 맞으면 허용 |
 | `keep_awake` | `always` | `always` = 공유가 켜져 있는 동안 잠자기 방지. `session` = 접속 중에만 |
 | `key` | 자동 생성 | 접속 키. `Miles_Desktop_Host --new-key`로 새로 만들기 |
 | `max_fps` | `60` | 초당 최대 프레임 |
@@ -77,9 +78,44 @@ Mac 한 대를 항상 켜 두고, 다른 Mac에서 그 화면을 원격으로 �
 
 **클라이언트: `~/.config/miles_desktop/client.conf`** (없어도 됨): `scroll_speed`, `clipboard`, `fullscreen` 등.
 
+## Tailscale ACL로 포트를 내 기기에만 열기
+
+`allow`는 호스트가 연결을 받은 뒤 주소로 거르는 것이고, Tailscale ACL은 그 전에 네트워크에서 막습니다. 둘 다 해 두면 안전합니다.
+[Tailscale 관리 페이지 → Access controls](https://login.tailscale.com/admin/acls)에서 정책 파일의 `acls`를 바꿉니다. 기기 주소는 각 기기에서 `tailscale ip -4`로 확인하세요.
+
+ACL은 허용 규칙만 있고 "막기" 규칙은 없습니다. `acls`를 직접 쓰면 Tailscale 기본 정책(모두 허용)이 사라지고, 적은 것만 열립니다.
+
+**A. Air에서 Pro의 47800 포트만 열기 (가장 좁게)**
+
+```jsonc
+{
+  "hosts": {
+    "mac-pro": "100.64.0.1",   // 호스트 (항상 켜 두는 Mac)
+    "mac-air": "100.64.0.2"    // 클라이언트
+  },
+  "acls": [
+    { "action": "accept", "src": ["mac-air"], "dst": ["mac-pro:47800"] }
+    // SSH, 파일 공유처럼 원래 쓰던 접근이 있으면 여기에 규칙을 더 넣는다
+  ]
+}
+```
+
+**B. 내 계정의 기기끼리만 (다른 사용자·공유받은 사람은 막기)**
+
+```jsonc
+{
+  "acls": [
+    { "action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:self:*"] }
+  ]
+}
+```
+
+B는 내 기기끼리 모든 포트가 열리므로, 47800을 Air 하나로 좁히려면 A를 쓰세요.
+
 ## 잘 안 될 때
 
 - **시간 초과**: 두 Mac 모두 Tailscale이 켜져 있는지 확인하세요. 호스트 로그에 "Tailscale 주소가 없습니다"가 보이면 호스트 쪽 Tailscale이 꺼져 있는 것입니다.
+- **바로 끊김 (키를 묻지도 않음)**: `allow`에 이 기기가 없습니다. 호스트 활동 기록에 "허용 목록에 없는 기기"가 남습니다.
 - **인증 실패**: 접속 키를 확인하세요. 다섯 번 연달아 틀리면 1분 동안 막힙니다.
 - **화면이 까맣거나 멈춤**: 호스트가 잠겼거나 덮개가 닫혔을 가능성이 큽니다.
 - **다시 빌드한 뒤 입력이 안 됨**: 로컬 서명이라 macOS가 새 프로그램으로 봅니다. 시스템 설정의 두 권한에서 예전 항목을 지우고 다시 허용하세요.
