@@ -13,7 +13,12 @@
 #
 # 이 기기 공유에는 macOS 12.3 이상과 두 가지 권한이 필요합니다:
 #   시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음 / 손쉬운 사용
-# 로컬 서명(ad-hoc)이라 다시 빌드하면 macOS 가 다른 프로그램으로 보고 권한을 다시 물을 수 있습니다.
+#
+# 서명
+#   기본은 로컬 서명(ad-hoc)이라, 다시 빌드하면 macOS 가 다른 프로그램으로 보고 권한을 다시 물을 수 있습니다.
+#   SIGN_IDENTITY 에 키체인의 코드 서명 인증서를 주면 그 인증서로 서명해서, 다시 빌드해도 권한이 유지됩니다:
+#     SIGN_IDENTITY="Apple Development: 이름 (TEAMID)" bash build-mac.sh
+#   쓸 수 있는 인증서 보기: security find-identity -v -p codesigning
 
 set -e
 cd "$(dirname "$0")"
@@ -28,6 +33,19 @@ if [ "$1" = "--dist" ]; then
         ""|both) ARCHS="x86_64 aarch64" ;;
         *) echo "알 수 없는 아키텍처: $2 (intel, arm 중 하나)"; exit 1 ;;
     esac
+fi
+
+# 서명 인증서 확인 (없는 이름이면 빌드 전에 멈춘다)
+SIGN="${SIGN_IDENTITY:--}"
+if [ "$SIGN" != "-" ]; then
+    if ! security find-identity -v -p codesigning 2>/dev/null | grep -qF "$SIGN"; then
+        echo "▶ 서명 인증서를 찾을 수 없습니다: $SIGN"
+        echo "  키체인에 있는 코드 서명 인증서:"
+        security find-identity -v -p codesigning 2>/dev/null | sed 's/^/    /'
+        echo "  (Xcode → Settings → Accounts 에서 무료 Apple Development 인증서를 만들 수 있습니다)"
+        exit 1
+    fi
+    echo "▶ 서명 인증서: $SIGN"
 fi
 
 if ! xcode-select -p >/dev/null 2>&1; then
@@ -52,6 +70,23 @@ VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 HOST_ARCH=$(uname -m)
 [ "$HOST_ARCH" = "arm64" ] && HOST_ARCH=aarch64
 [ -n "$ARCHS" ] || ARCHS="$HOST_ARCH"
+
+# sign_app <앱 경로>
+#   SIGN_IDENTITY 가 없으면 로컬 서명(ad-hoc, 실패해도 계속).
+#   있으면 그 인증서로 서명하고, 실패하면 멈춘다 (권한 유지가 목적이므로 조용히 넘어가지 않는다).
+sign_app() {
+    local app="$1"
+    if [ "$SIGN" = "-" ]; then
+        codesign --force --sign - --identifier local.milesdesktop.host "$app/Contents/MacOS/Miles_Desktop_Host" >/dev/null 2>&1 || true
+        codesign --force --sign - --identifier local.milesdesktop.client "$app/Contents/MacOS/Miles_Desktop_Client" >/dev/null 2>&1 || true
+        codesign --force --sign - "$app" >/dev/null 2>&1 || true
+    else
+        codesign --force --timestamp=none --sign "$SIGN" --identifier local.milesdesktop.host "$app/Contents/MacOS/Miles_Desktop_Host"
+        codesign --force --timestamp=none --sign "$SIGN" --identifier local.milesdesktop.client "$app/Contents/MacOS/Miles_Desktop_Client"
+        codesign --force --timestamp=none --sign "$SIGN" "$app"
+        codesign --verify --strict "$app"
+    fi
+}
 
 # make_app <아키텍처> <앱 경로>
 make_app() {
@@ -103,11 +138,8 @@ make_app() {
 </dict>
 </plist>
 PLIST
-    # 로컬 서명 (macOS 권한이 앱을 일관되게 인식하도록. 개발자 인증서 서명/공증은 아님)
-    # 호스트는 고정 식별자로 먼저 서명한다 (권한 목록에 같은 이름으로 보이도록)
-    codesign --force --sign - --identifier local.milesdesktop.host "$app/Contents/MacOS/Miles_Desktop_Host" >/dev/null 2>&1 || true
-    codesign --force --sign - --identifier local.milesdesktop.client "$app/Contents/MacOS/Miles_Desktop_Client" >/dev/null 2>&1 || true
-    codesign --force --sign - "$app" >/dev/null 2>&1 || true
+    # 서명. 호스트·클라이언트는 고정 식별자로 먼저 서명한다 (권한 목록에 같은 이름으로 보이도록)
+    sign_app "$app"
 }
 
 if [ "$MODE" = "install" ]; then
