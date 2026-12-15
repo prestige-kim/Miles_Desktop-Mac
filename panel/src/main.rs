@@ -3,7 +3,7 @@
 //! 한 프로그램에서 두 가지를 한다.
 //! - 이 기기 공유하기(호스트): Miles_Desktop_Host 를 켜고 끄고, 지금 어떤 기기가 제어 중인지 보여준다.
 //!   호스트가 쓰는 상태 파일(host-status.json: 바뀌면 바로, 아니면 10초마다)과 '꺼짐' 표시 파일(host-disabled)로 주고받는다.
-//! - 다른 기기에 연결하기(클라이언트): Tailscale 기기 목록에서 골라 연결 창(Miles_Desktop_Client)을 연다.
+//! - 다른 기기에 연결하기(클라이언트): NetBird 기기 목록에서 골라 연결 창(Miles_Desktop_Client)을 연다.
 //!   접속 키는 기기별로 저장할 수 있다(상태 폴더의 devices.json, 나만 읽을 수 있는 위치).
 //!
 //! 화면은 WKWebView 에 내장 HTML(ui.html)을 띄운다.
@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use miles_common::netbird;
 use serde_json::{json, Value};
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
@@ -180,58 +181,50 @@ fn set_power(paths: &Paths, on: bool) {
     sys::start_host(paths);
 }
 
-fn tailscale() -> Value {
-    let Some(mut cmd) = sys::tailscale_command() else {
-        return json!({ "state": "Missing", "devices": [] });
+/// 대시보드에 보낼 NetBird 상태와 다른 기기 목록.
+/// state 는 화면 문구 키: Running | Starting | Stopped | NeedsLogin | Missing | Unknown
+fn netbird_json(status: Result<netbird::Status, netbird::StatusError>) -> Value {
+    let s = match status {
+        Ok(s) => s,
+        Err(netbird::StatusError::Missing) => return json!({ "state": "Missing", "devices": [] }),
+        // 데몬이 꺼져 있으면 CLI 가 상태를 얻지 못한다
+        Err(netbird::StatusError::Unavailable(_)) => return json!({ "state": "Stopped", "devices": [] }),
     };
-    let Ok(out) = cmd.args(["status", "--json"]).output() else {
-        return json!({ "state": "Unknown", "devices": [] });
+    let state = match s.daemon.as_str() {
+        _ if s.is_up() => "Running",
+        "Connecting" => "Starting",
+        "NeedsLogin" | "LoginFailed" | "SessionExpired" => "NeedsLogin",
+        "Idle" | "" => "Stopped",
+        _ => "Unknown",
     };
-    // tailscale 출력은 UTF-8 (기기 이름에 한글이 있을 수 있음)
-    let Ok(j) = serde_json::from_slice::<Value>(&out.stdout) else {
-        return json!({ "state": "Stopped", "devices": [] });
-    };
-    let ipv4 = |n: &Value| -> String {
-        n["TailscaleIPs"]
-            .as_array()
-            .and_then(|a| a.iter().filter_map(Value::as_str).find(|s| !s.contains(':')))
-            .unwrap_or("")
-            .to_string()
-    };
-    // 관리 페이지에 보이는 기기 이름 = DNS 이름의 첫 부분
-    let name = |n: &Value| -> String {
-        let dns = n["DNSName"].as_str().unwrap_or("");
-        let first = dns.split('.').next().unwrap_or("");
-        if !first.is_empty() {
-            first.to_string()
-        } else {
-            n["HostName"].as_str().unwrap_or("").to_string() // 비어 있으면 화면이 "기기" 로 보여 준다
-        }
-    };
-    let mut devices = Vec::new();
-    if let Some(peers) = j["Peer"].as_object() {
-        for n in peers.values() {
-            let ip = ipv4(n);
-            if ip.is_empty() {
-                continue;
-            }
-            devices.push(json!({
-                "name": name(n),
-                "ip": ip,
-                "os": n["OS"].as_str().unwrap_or(""),
-                "online": n["Online"].as_bool().unwrap_or(false),
-                "direct": !n["CurAddr"].as_str().unwrap_or("").is_empty(),
-                "relay": n["Relay"].as_str().unwrap_or(""),
-                "lastSeen": n["LastSeen"].as_str().unwrap_or(""),
-            }));
-        }
-    }
+    let devices: Vec<Value> = s
+        .peers
+        .iter()
+        .filter_map(|p| {
+            let ip = p.ip?;
+            // 지연 연결 모드에서는 쓰지 않는 기기가 켜져 있어도 연결 안 됨으로 보인다: 그때는 모름(null)
+            let online = if p.connected { Some(true) } else if s.lazy_connection { None } else { Some(false) };
+            Some(json!({
+                "name": p.name,
+                "ip": ip.to_string(),
+                "os": "",
+                "online": online,
+                "direct": p.connection_type == "P2P",
+                "relay": if p.connection_type == "Relayed" { p.relay_address.as_str() } else { "" },
+                "lastSeen": p.last_status_update,
+            }))
+        })
+        .collect();
     json!({
-        "state": j["BackendState"].as_str().unwrap_or("Unknown"),
-        "selfIp": ipv4(&j["Self"]),
-        "selfName": name(&j["Self"]),
+        "state": state,
+        "selfIp": s.ip.map(|ip| ip.to_string()).unwrap_or_default(),
+        "selfName": s.name,
         "devices": devices,
     })
+}
+
+fn netbird() -> Value {
+    netbird_json(netbird::status())
 }
 
 // ── 다른 기기에 연결하기 (클라이언트) ──────────────────
@@ -262,7 +255,7 @@ fn legacy_client_conf() -> Option<Saved> {
             (k.trim() == name).then(|| v.trim().trim_matches('"').trim().to_string())
         })
     };
-    // 기본 포트는 떼어서 Tailscale 기기 목록의 주소와 맞춘다
+    // 기본 포트는 떼어서 NetBird 기기 목록의 주소와 맞춘다
     let host = get("host").filter(|h| !h.is_empty())?;
     let host = host.strip_suffix(":47800").map(String::from).unwrap_or(host);
     let key = get("key").filter(|k| !k.is_empty())?;
@@ -488,7 +481,7 @@ fn viewer_state(lines: &[String]) -> (&'static str, String) {
 
 // ── 상태 전달 ─────────────────────────────────────
 
-fn snapshot(paths: &Paths, client: &Client, ts: &Value) -> String {
+fn snapshot(paths: &Paths, client: &Client, nb: &Value) -> String {
     let (host, running) = host_status(paths);
     let (key, port) = read_conf(&paths.conf());
     json!({
@@ -506,7 +499,7 @@ fn snapshot(paths: &Paths, client: &Client, ts: &Value) -> String {
             .map(|k| json!({ "name": k.name, "key": k.key }))
             .collect::<Vec<_>>(),
         "port": port,
-        "tailscale": ts,
+        "netbird": nb,
         "computerName": sys::computer_name(),
         "panelVersion": env!("CARGO_PKG_VERSION"),
         "client": client.snapshot(),
@@ -523,16 +516,16 @@ static MINIMIZED: AtomicBool = AtomicBool::new(false);
 fn spawn_poller(client: Arc<Client>, proxy: EventLoopProxy<UserEvent>, wake: mpsc::Receiver<()>) {
     std::thread::spawn(move || {
         let paths = Paths::new();
-        let mut ts = json!({ "state": "Unknown", "devices": [] });
+        let mut nb = json!({ "state": "Unknown", "devices": [] });
         let mut tick = 0u32;
         loop {
-            // 최소화 중에는 3초마다, Tailscale 기기 목록은 12초마다만 (창을 다시 열면 바로 갱신)
+            // 최소화 중에는 3초마다, NetBird 기기 목록은 12초마다만 (창을 다시 열면 바로 갱신)
             let hidden = MINIMIZED.load(Ordering::Relaxed);
             if tick.is_multiple_of(4) {
-                ts = tailscale();
+                nb = netbird();
             }
             tick = tick.wrapping_add(1);
-            if proxy.send_event(UserEvent::State(snapshot(&paths, &client, &ts))).is_err() {
+            if proxy.send_event(UserEvent::State(snapshot(&paths, &client, &nb))).is_err() {
                 return;
             }
             let wait = Duration::from_millis(if hidden { 3000 } else { 1000 });
@@ -752,5 +745,47 @@ mod tests {
         for l in LANGS {
             assert!(UI.contains(&format!("['{l}', ")), "ui.html LANGS 에 {l} 없음");
         }
+    }
+    const STATUS: &str = include_str!("../../common/src/testdata/netbird-status.json");
+
+    fn status(f: impl FnOnce(&mut netbird::Status)) -> netbird::Status {
+        let mut s = netbird::Status::parse(STATUS.as_bytes()).unwrap();
+        f(&mut s);
+        s
+    }
+
+    #[test]
+    fn netbird_devices_for_the_dashboard() {
+        let v = netbird_json(Ok(status(|_| {})));
+        assert_eq!(v["state"], "Running");
+        assert_eq!((v["selfIp"].as_str(), v["selfName"].as_str()), (Some("100.92.10.1"), Some("mac-pro")));
+        let d = v["devices"].as_array().unwrap();
+        assert_eq!(d.len(), 3, "자기 자신은 목록에 넣지 않음");
+        let by = |n: &str| d.iter().find(|x| x["name"] == n).unwrap().clone();
+        let air = by("mac-air");
+        assert_eq!((air["ip"].as_str(), air["online"].as_bool(), air["direct"].as_bool()), (Some("100.92.10.2"), Some(true), Some(true)));
+        assert_eq!(by("iphone")["online"], false);
+        assert_eq!(by("lab-server")["direct"], false);
+        assert!(by("lab-server")["relay"].as_str().unwrap().contains("relay.netbird.io"));
+        // 지연 연결 모드면 연결 안 된 기기는 '모름'
+        let v = netbird_json(Ok(status(|s| s.lazy_connection = true)));
+        assert!(v["devices"].as_array().unwrap().iter().any(|x| x["name"] == "iphone" && x["online"].is_null()));
+    }
+
+    #[test]
+    fn netbird_states_for_the_dashboard() {
+        let state = |d: &str| netbird_json(Ok(status(|s| s.daemon = d.into())))["state"].as_str().unwrap().to_string();
+        assert_eq!(state("Connecting"), "Starting");
+        assert_eq!(state("NeedsLogin"), "NeedsLogin");
+        assert_eq!(state("SessionExpired"), "NeedsLogin");
+        assert_eq!(state("Idle"), "Stopped");
+        assert_eq!(state("Something"), "Unknown");
+        assert_eq!(netbird_json(Err(netbird::StatusError::Missing))["state"], "Missing");
+        assert_eq!(netbird_json(Err(netbird::StatusError::Unavailable(String::new())))["state"], "Stopped");
+        // 화면에 그 상태의 문구가 있음
+        for k in ["Running", "Starting", "Stopped", "NeedsLogin", "Missing", "unknown", "noPeers", "down"] {
+            assert!(UI.contains(&format!("'nb.{k}'")), "ui.html 에 nb.{k} 없음");
+        }
+        assert!(!UI.contains("Tailscale") && !UI.contains("'ts."));
     }
 }

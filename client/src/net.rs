@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(normalize_addr("100.64.1.2"), "100.64.1.2:47800");
         assert_eq!(normalize_addr("100.64.1.2:5000"), "100.64.1.2:5000");
         assert_eq!(normalize_addr("my-pc"), "my-pc:47800");
-        assert_eq!(normalize_addr("my-pc.tailnet.ts.net:9"), "my-pc.tailnet.ts.net:9");
+        assert_eq!(normalize_addr("my-pc.netbird.cloud:9"), "my-pc.netbird.cloud:9");
         assert_eq!(normalize_addr("::1"), "[::1]:47800");
         assert_eq!(normalize_addr("[::1]:5"), "[::1]:5");
         assert_eq!(normalize_addr("[fe80::1]"), "[fe80::1]:47800");

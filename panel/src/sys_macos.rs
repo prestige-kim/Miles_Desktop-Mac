@@ -39,19 +39,6 @@ pub fn default_state_dir() -> PathBuf {
     home.join("Library").join("Application Support").join("Miles_Desktop")
 }
 
-pub fn tailscale_command() -> Option<Command> {
-    let app = PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
-    if app.exists() {
-        return Some(Command::new(app));
-    }
-    for p in ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"] {
-        if Path::new(p).exists() {
-            return Some(Command::new(p));
-        }
-    }
-    None
-}
-
 pub fn computer_name() -> String {
     Command::new("scutil")
         .args(["--get", "LocalHostName"])

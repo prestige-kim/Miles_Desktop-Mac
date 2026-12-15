@@ -35,7 +35,7 @@ use crate::net::NetEvent;
 
 const CONFIG_TEMPLATE: &str = r#"# Miles Desktop 클라이언트 설정
 
-# 원격 컴퓨터 주소 (Tailscale IP 권장, 예: 100.101.102.103 또는 100.101.102.103:47800)
+# 원격 컴퓨터 주소 (NetBird IP 권장, 예: 100.92.10.1 또는 100.92.10.1:47800)
 host = "__HOST__"
 
 # 접속 키 (원격 컴퓨터 Miles_Desktop_Host.conf 의 key 와 같아야 함)
