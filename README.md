@@ -13,18 +13,40 @@ Mac 한 대를 항상 켜 두고, 다른 Mac에서 그 화면을 원격으로 �
 | | 원본 0.5.2 | 이 포크 |
 |---|---|---|
 | 지원 OS | Windows, macOS | macOS만 |
-| 접속 받는 주소 | `0.0.0.0` (같은 공유기의 모든 기기) | **Tailscale 주소만** (`listen = tailscale:47800`) |
+| 접속 받는 주소 | `0.0.0.0` (같은 공유기의 모든 기기) | **NetBird 주소만** (`listen = netbird:47800`) |
 | 잠자기 방지 | 누가 접속해 있는 동안만 | **공유가 켜져 있는 동안 항상** (`keep_awake = always`, 화면은 꺼질 수 있음) |
 | 상태 파일 기록 | 매초 | 바뀌면 바로, 그대로면 10초마다 |
 
+## 왜 NetBird인가
+
+두 Mac은 [NetBird](https://netbird.io)(WireGuard 기반 사설망)로 연결합니다. 처음에는 Tailscale을 썼지만,
+호스트를 둔 네트워크가 Tailscale 관리 서버(`controlplane.tailscale.com`)의 HTTPS를 막습니다.
+그래서 로그인이 시간 초과로 실패했고, 다른 망에서 로그인해 와도 그 네트워크에서는 상대 기기의 위치를 받지 못해 `offline`으로 보였습니다.
+같은 와이파이에서 NetBird 클라우드(`api`·`signal`·`app.netbird.io`)는 정상으로 응답해서 NetBird로 옮겼습니다. Tailscale은 더 이상 지원하지 않습니다.
+
 ## 설치 (두 Mac 모두)
 
-1. [Tailscale](https://tailscale.com/download)을 설치하고 두 Mac에서 같은 계정으로 로그인합니다.
+1. NetBird를 설치하고 두 Mac에서 같은 계정으로 로그인합니다 (아래 [NetBird 설치와 로그인](#netbird-설치와-로그인)).
 2. 이 저장소에서 빌드합니다. Rust가 없으면 스크립트가 사용자 폴더에 설치합니다.
    ```bash
    bash build-mac.sh
    ```
    `~/Applications/Miles Desktop.app`이 만들어지고 실행됩니다.
+
+### NetBird 설치와 로그인
+
+1. <https://app.netbird.io/install>에서 macOS용 설치 파일(`.pkg`)을 받아 엽니다. **계속** → **설치**를 누르고 Mac 암호(또는 Touch ID)를 넣습니다.
+   Homebrew를 쓴다면 `brew install --cask netbirdio/tap/netbird-ui`도 됩니다.
+2. 설치가 끝나면 메뉴 막대에 NetBird 아이콘이 생깁니다. 아이콘 → **Connect**를 누르면 브라우저에 로그인 창이 열립니다.
+   두 Mac 모두 **같은 계정**(Google, GitHub, Microsoft 또는 이메일)으로 로그인합니다.
+   macOS가 백그라운드 항목이나 네트워크 관련 허용을 물으면 **허용**을 누릅니다.
+3. 확인: 터미널에서 다음 명령을 실행합니다.
+   ```bash
+   netbird status -d
+   ```
+   `Management: Connected`, `Signal: Connected`가 보이고, 상대 Mac이 `Status: Connected`로 나오면 됩니다.
+   각 기기의 이름은 `FQDN: mac-air.netbird.cloud`처럼 보입니다. 앞부분(`mac-air`)이 `allow`에 쓰는 이름입니다.
+   이름은 [NetBird 관리 페이지](https://app.netbird.io) → **Peers**에서 기기 이름을 눌러 바꿀 수 있습니다.
 
 ### 서명 고정하기 (다시 빌드해도 권한 유지)
 
@@ -74,7 +96,7 @@ macOS는 화면 녹화와 손쉬운 사용 권한을 앱의 **서명**에 묶어
 - **재부팅**: 공유 프로그램은 로그인한 뒤에 시작됩니다. FileVault를 켜 두었다면 재부팅 후 직접 로그인해야 합니다.
   계획된 재시작은 `sudo fdesetup authrestart`로 하고, macOS 자동 업데이트의 자동 재시작은 꺼 두는 걸 권합니다.
 - **배터리**: 항상 충전기에 꽂아 두므로 **최적화된 배터리 충전**을 켜 두세요.
-- **예비 수단**: macOS 기본 **화면 공유**(고성능 모드)도 Tailscale 주소로 켜 두면, 잠금 화면처럼 이 프로그램이 다룰 수 없는 상황에서 쓸 수 있습니다.
+- **예비 수단**: macOS 기본 **화면 공유**(고성능 모드)도 NetBird 주소로 켜 두면, 잠금 화면처럼 이 프로그램이 다룰 수 없는 상황에서 쓸 수 있습니다.
 
 ## 연결하기 (클라이언트 Mac)
 
@@ -113,8 +135,8 @@ MacBook Air 설치부터 기기별 키로 첫 연결까지는 [docs/MACBOOK-AIR.
 
 | 항목 | 기본값 | 설명 |
 |---|---|---|
-| `listen` | `tailscale:47800` | `tailscale:포트` = Tailscale 주소에서만. `0.0.0.0:47800` = 모든 네트워크 |
-| `allow` | (비어 있음) | 접속을 허용할 기기. Tailscale 기기 이름이나 100.x 주소를 쉼표로 (예: `mac-air, 100.64.0.2`). 비우면 키만 맞으면 허용 |
+| `listen` | `netbird:47800` | `netbird:포트` = NetBird 주소에서만 (NetBird가 연결될 때까지 기다리고, 주소가 바뀌면 다시 엶). `0.0.0.0:47800` = 모든 네트워크 |
+| `allow` | (비어 있음) | 접속을 허용할 기기. NetBird 기기 이름(FQDN 앞부분)이나 100.x 주소를 쉼표로 (예: `mac-air, 100.92.10.2`). 비우면 키만 맞으면 허용 |
 | `notify_sessions` | `true` | 원격 세션이 시작·끝날 때 알림, 세션 동안 메뉴 막대에 `● 원격 제어 중 · 기기 이름` 표시 |
 | `keep_awake` | `always` | `always` = 공유가 켜져 있는 동안 잠자기 방지. `session` = 접속 중에만 |
 | `key` | 자동 생성 | 접속 키. `Miles_Desktop_Host --new-key`로 새로 만들기. 직접 정하면 16자 이상 |
@@ -124,48 +146,26 @@ MacBook Air 설치부터 기기별 키로 첫 연결까지는 [docs/MACBOOK-AIR.
 | `clipboard` | `true` | 클립보드 동기화 |
 | `ctrl_as_command` | `false` | 상대의 Ctrl을 ⌘로 바꿔 받기 (Mac끼리는 `false`) |
 
-예전 설정 파일에 `listen = 0.0.0.0:포트`가 있으면, 호스트가 시작할 때 한 번만 `listen = tailscale:포트`로 바꾸고 원본을 `Miles_Desktop_Host.conf.bak`으로 남깁니다. 대시보드 활동 기록에도 경고가 남습니다. 그 뒤에 일부러 다시 `0.0.0.0`으로 바꾸면 경고만 하고 그대로 둡니다. `listen`이나 `keep_awake` 줄이 없으면 각각 `tailscale:47800`, `always`로 동작합니다.
+예전 설정 파일에 `listen = 0.0.0.0:포트`나 `listen = tailscale:포트`가 있으면, 호스트가 시작할 때 한 번만 `listen = netbird:포트`로 바꿉니다. 원본은 `Miles_Desktop_Host.conf.bak`(이미 있으면 `.bak.1`, `.bak.2` …, 권한 0600)으로 남기고, 대시보드 활동 기록에도 남깁니다. 그 뒤에 일부러 다시 `0.0.0.0`으로 바꾸면 경고만 하고 그대로 둡니다. 다시 `tailscale:`로 바꾸면 지원하지 않는다고 알리고 접속을 받지 않습니다. `listen`이나 `keep_awake` 줄이 없으면 각각 `netbird:47800`, `always`로 동작합니다.
 바꾼 설정은 호스트를 재시작하면 적용됩니다 (위의 `launchctl kickstart` 명령).
 
 **클라이언트: `~/.config/miles_desktop/client.conf`** (없어도 됨): `scroll_speed`, `clipboard`, `fullscreen` 등.
 
-## Tailscale ACL로 포트를 내 기기에만 열기
+## NetBird 접근 정책으로 포트를 내 기기에만 열기
 
-`allow`는 호스트가 연결을 받은 뒤 주소로 거르는 것이고, Tailscale ACL은 그 전에 네트워크에서 막습니다. 둘 다 해 두면 안전합니다.
-[Tailscale 관리 페이지 → Access controls](https://login.tailscale.com/admin/acls)에서 정책 파일의 `acls`를 바꿉니다. 기기 주소는 각 기기에서 `tailscale ip -4`로 확인하세요.
+`allow`는 호스트가 연결을 받은 뒤 주소로 거르는 것이고, NetBird 접근 정책은 그 전에 네트워크에서 막습니다. 둘 다 해 두면 안전합니다.
+NetBird는 처음에 모든 기기끼리 모든 포트를 여는 **Default** 정책을 만들어 둡니다. [관리 페이지](https://app.netbird.io)에서 다음과 같이 좁힙니다.
 
-ACL은 허용 규칙만 있고 "막기" 규칙은 없습니다. `acls`를 직접 쓰면 Tailscale 기본 정책(모두 허용)이 사라지고, 적은 것만 열립니다.
+1. **Peers**에서 Pro를 눌러 그룹 `miles-host`에, Air를 눌러 그룹 `miles-client`에 넣습니다 (**Assigned Groups**에 새 이름을 입력하면 그룹이 만들어집니다).
+2. **Access Control → Policies → Add Policy**: Source `miles-client`, Destination `miles-host`, Protocol **TCP**, Ports `47800`, 이름은 `miles-desktop`으로 저장합니다.
+3. SSH, 파일 공유처럼 원래 쓰던 접근이 있으면 그 정책도 만든 뒤, **Default** 정책을 끕니다.
+4. Air에서 연결이 되는지, 다른 기기(예: 휴대폰)에서는 47800이 막히는지 확인합니다.
 
-**A. Air에서 Pro의 47800 포트만 열기 (가장 좁게)**
-
-```jsonc
-{
-  "hosts": {
-    "mac-pro": "100.64.0.1",   // 호스트 (항상 켜 두는 Mac)
-    "mac-air": "100.64.0.2"    // 클라이언트
-  },
-  "acls": [
-    { "action": "accept", "src": ["mac-air"], "dst": ["mac-pro:47800"] }
-    // SSH, 파일 공유처럼 원래 쓰던 접근이 있으면 여기에 규칙을 더 넣는다
-  ]
-}
-```
-
-**B. 내 계정의 기기끼리만 (다른 사용자·공유받은 사람은 막기)**
-
-```jsonc
-{
-  "acls": [
-    { "action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:self:*"] }
-  ]
-}
-```
-
-B는 내 기기끼리 모든 포트가 열리므로, 47800을 Air 하나로 좁히려면 A를 쓰세요.
+랩실처럼 다른 사람과 같은 NetBird 계정(조직)을 쓴다면 Default 정책을 끄기 전에 관리자와 상의하세요.
 
 ## 잘 안 될 때
 
-- **시간 초과**: 두 Mac 모두 Tailscale이 켜져 있는지 확인하세요. 호스트 로그에 "Tailscale 주소가 없습니다"가 보이면 호스트 쪽 Tailscale이 꺼져 있는 것입니다.
+- **시간 초과**: 두 Mac 모두 NetBird가 연결되어 있는지(`netbird status`) 확인하세요. 호스트 활동 기록에 "NetBird 가 꺼져 있습니다", "NetBird 로그인이 필요합니다" 같은 문장이 있으면 호스트 쪽 NetBird 문제입니다. 접근 정책을 바꿨다면 47800이 Air에 열려 있는지도 보세요.
 - **바로 끊김 (키를 묻지도 않음)**: `allow`에 이 기기가 없습니다. 호스트 활동 기록에 "허용 목록에 없는 기기"가 남습니다.
 - **인증 실패**: 접속 키를 확인하세요. 한 기기에서 다섯 번 연달아 틀리면 1분 동안, 모든 기기를 합쳐 1분에 20번 넘게 틀리면 5분 동안 새 접속을 모두 막습니다.
 - **대시보드에 "접속 키가 너무 짧습니다"**: 직접 정한 키는 16자 이상이어야 합니다. `Miles_Desktop_Host --new-key`로 새로 만들거나 키를 늘린 뒤 호스트를 다시 시작하세요. 자동 생성 키(`XXXXX-XXXXX-XXXXX-XXXXX`)는 그대로 쓸 수 있습니다.

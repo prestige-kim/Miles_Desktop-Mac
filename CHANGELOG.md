@@ -1,5 +1,12 @@
 # 변경 내역 / Changelog
 
+## 다음 버전 (mac-only, 미배포)
+
+- Tailscale 대신 NetBird로 연결합니다. 호스트를 둔 네트워크가 Tailscale 관리 서버를 막아서 바꿨고, Tailscale은 더 이상 지원하지 않습니다.
+  - `listen = netbird:47800`: NetBird 주소에서만 접속을 받습니다. NetBird가 연결될 때까지 기다리고, 주소가 바뀌면 다시 엽니다.
+  - `allow`의 기기 이름, 활동 기록과 알림의 기기 이름, 대시보드의 다른 기기 목록을 NetBird 기기 목록에서 가져옵니다.
+  - 예전 설정의 `listen = tailscale:포트`는 한 번만 `netbird:포트`로 바꾸고 원본을 `.bak`으로 남깁니다.
+
 ## 0.6.0-mac (Mac 전용 포크)
 
 - Windows 코드, 설치 파일, 패키징을 걷어내고 macOS 전용으로 정리했습니다.

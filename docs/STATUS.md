@@ -1,7 +1,8 @@
 # 작업 현황 (mac-only 브랜치)
 
 친구의 [Miles_Desktop](https://github.com/cyanus35/Miles_Desktop)(upstream)을 바탕으로 Mac에서 Mac으로 원격 제어하는 fork입니다.
-사용 방식: MacBook Pro M4 Pro(항상 켜 둔 **호스트**) ← MacBook Air M4(**클라이언트**), Tailscale로 연결.
+사용 방식: MacBook Pro M4 Pro(항상 켜 둔 **호스트**) ← MacBook Air M4(**클라이언트**), NetBird로 연결.
+처음에는 Tailscale을 썼지만 호스트를 둔 네트워크가 Tailscale 관리 서버를 막아서 2026-12-16에 NetBird로 바꿨습니다 ([README](../README.md#왜-netbird인가)).
 
 2026-12-15 기준입니다. 단위 테스트와 MacBook Pro 한 대에서의 localhost 확인까지 했고, 두 Mac 사이의 실제 연결은 아직 확인하지 않았습니다.
 
@@ -35,15 +36,20 @@
 | 39db7fc | 실기기 확인 H4: IP별 차단을 활동 기록에 차단마다 한 번만 남김 |
 | 02ebed0 | [docs/MACBOOK-AIR.md](MACBOOK-AIR.md): Air 설치·첫 연결·기기별 키 안내 |
 | 5e17a95 | 클라이언트 로그의 "연결 끊김:" 중복 |
+| 1b047f0 | NetBird 전환 ①: `common/src/netbird.rs` (CLI 찾기, `netbird status --json` 해석) |
+| f261396 | NetBird 전환 ②: `listen = netbird:47800` (NetBird 주소에서만, 연결될 때까지 기다림, 주소가 바뀌면 다시 엶) |
+| d65bd00 | NetBird 전환 ③: `allow` 기기 이름과 활동 기록의 기기 이름을 NetBird 피어 목록에서 |
+| a6b9302 | NetBird 전환 ④: `listen = tailscale:포트` → `netbird:포트` 한 번 이전 (.bak 0600, 기존 .bak은 덮어쓰지 않음) |
+| ed9bf23 | NetBird 전환 ⑤: 대시보드의 다른 기기 목록·상태 표시 |
 
-테스트: `cargo test --workspace`는 모두 통과합니다(client 9, common 13, host 40, panel 2). 메뉴 막대 표시 테스트 1개는 화면에 뜨기 때문에 `-- --ignored`로 따로 돌립니다.
+테스트: `cargo test --workspace`는 모두 통과합니다(client 9, common 19, host 43, panel 4). 메뉴 막대 표시 테스트 1개는 화면에 뜨기 때문에 `-- --ignored`로 따로 돌립니다.
 `cargo clippy --workspace --all-targets`는 경고 없이 통과합니다.
 
 ## 남은 일
 
 1. ~~clippy 경고 6개 정리~~ (78c03fa)
 2. **서명 고정**: Xcode에서 Apple Development 인증서를 만들고 `SIGN_IDENTITY`로 빌드합니다. 다시 빌드해도 권한이 유지되는지 확인합니다. 이 경로는 인증서가 없어 아직 돌려 보지 못했습니다.
-3. **실기기 확인**: 아래 체크리스트. localhost로 할 수 있는 항목은 끝났고, Tailscale·Air·서명이 필요한 항목이 남았습니다.
+3. **실기기 확인**: 아래 체크리스트. localhost로 할 수 있는 항목은 끝났고, NetBird·Air가 필요한 항목이 남았습니다.
 4. ~~MacBook Air 쪽 안내~~ ([MACBOOK-AIR.md](MACBOOK-AIR.md), 02ebed0)
 5. **커밋 작성자 이메일**: 현재 컴퓨터 이름(`….local`)이라 GitHub 계정과 연결되지 않습니다. 공개 저장소에 올리기 전에 정합니다.
 6. **배포 방식 결정**: 내 GitHub 저장소로 올릴지, upstream에 PR을 보낼지.
@@ -52,15 +58,15 @@
 
 결과: **통과**, **실패**(고친 커밋), **부분**(일부만 확인), **미확인**. 날짜는 확인한 날입니다.
 "localhost"는 MacBook Pro에서 임시 설정 폴더(`--config`, `MILES_STATE_DIR`)로 호스트를 띄우고, 같은 Mac의 클라이언트로 `127.0.0.1`에 접속해 확인한 것입니다.
-Tailscale을 거친 실제 Air → Pro 연결은 아직 아닙니다.
+NetBird를 거친 실제 Air → Pro 연결은 아직 아닙니다.
 
 호스트(MacBook Pro):
 
 | # | 항목 | 결과 | 확인 방법·메모 |
 |---|---|---|---|
-| H1 | Tailscale 로그인 뒤 `tailscale ip -4` 주소로 listen (`lsof -iTCP:47800 -sTCP:LISTEN`) | 미확인 | Pro에 Tailscale이 아직 없음. 없을 때는 "Tailscale 주소가 없습니다 (2초마다 다시 시도)"를 활동 기록에 한 번 남기고 포트를 열지 않는 것까지 확인 (12-15) |
+| H1 | NetBird 로그인 뒤 NetBird 주소(`netbird status --ipv4`)에서만 listen (`lsof -iTCP:47800 -sTCP:LISTEN`) | 미확인 | Tailscale 때(12-15): 주소가 없으면 활동 기록에 한 번 남기고 포트를 열지 않는 것까지 확인. NetBird로 바꾼 뒤 다시 확인 필요 |
 | H2 | `listen = 0.0.0.0:…` 설정이 경고와 함께 한 번만 이전되고 `.bak`(0600) 생성 | 통과 | localhost, 12-15. 두 번째 시작에는 이전·경고 없음 |
-| H3 | `allow =`에 없는 기기가 핸드셰이크 전에 끊기고 활동 기록에 남음 | 부분 | localhost, 12-15: `allow = 100.64.0.9`일 때 맞는 키로도 `127.0.0.1`이 거부되고 3번 시도에 기록 1줄. Tailscale 기기 이름으로 거르는 건 미확인 |
+| H3 | `allow =`에 없는 기기가 핸드셰이크 전에 끊기고 활동 기록에 남음 | 부분 | localhost, 12-15: `allow = 100.64.0.9`일 때 맞는 키로도 `127.0.0.1`이 거부되고 3번 시도에 기록 1줄. NetBird 기기 이름으로 거르는 건 미확인 |
 | H4 | 잘못된 키 반복 → IP별 제한 → 전체 잠금(5분), 활동 기록에 한 번만 | 실패 → 고침 | localhost, 12-15: 다섯 번 틀린 뒤 IP별 차단은 동작했지만, 차단된 주소가 다시 시도할 때마다 "차단 중인 주소의 접속 거부"가 한 줄씩 쌓였음 → 39db7fc에서 차단마다 한 번만 기록. 다시 확인해 9번 시도에 차단 기록 1줄. 전체 잠금은 주소가 21개 이상 필요해 단위 테스트로만 확인 |
 | H5 | 직접 정한 15자 키면 시작 거부, 대시보드에 이유 | 통과 | localhost, 12-15: 접속을 받지 않고 `host-status.json`의 `state = error`, `note`에 이유 |
 | H6 | 설정·`host-keys.conf`·`.bak` 모두 0600, 644로 바꾸면 시작할 때 고침 | 통과 | localhost, 12-15: 세 파일 모두 644 → 600으로 고치고 활동 기록에 남김 |
