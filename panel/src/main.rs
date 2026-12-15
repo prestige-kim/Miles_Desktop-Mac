@@ -83,6 +83,11 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// 기기별 접속 키 파일 (호스트와 같은 상태 폴더)
+    pub fn device_keys(&self) -> PathBuf {
+        self.state_dir.join(miles_common::keyring::FILE_NAME)
+    }
+
     fn new() -> Paths {
         let exe_dir = std::env::current_exe()
             .ok()
@@ -495,6 +500,11 @@ fn snapshot(paths: &Paths, client: &Client, ts: &Value) -> String {
         "hostInstalled": paths.host_exe().exists(),
         "host": host,
         "key": key,
+        // 기기별 접속 키 (이름, 키). 호스트가 파일 변경을 보고 바로 반영한다
+        "deviceKeys": miles_common::keyring::load(&paths.device_keys())
+            .into_iter()
+            .map(|k| json!({ "name": k.name, "key": k.key }))
+            .collect::<Vec<_>>(),
         "port": port,
         "tailscale": ts,
         "computerName": sys::computer_name(),
@@ -583,6 +593,26 @@ fn build_webview(
             }
             "forget" => {
                 client.forget(&s("host"));
+                let _ = wake_tx.send(());
+            }
+            // 기기별 접속 키: 만들면 바로 클립보드로 복사, 철회하면 호스트가 그 키의 연결을 끊는다
+            "keyAdd" => {
+                let r = miles_common::keyring::add(&paths.device_keys(), &s("name"));
+                notice.borrow_mut().push(match r {
+                    Ok(k) => {
+                        sys::copy_text(&win, &k.key);
+                        json!({ "code": "keyAdded", "name": k.name, "ok": true })
+                    }
+                    Err(e) => json!({ "code": "keyError", "msg": e }),
+                });
+                let _ = wake_tx.send(());
+            }
+            "keyRevoke" => {
+                let name = s("name");
+                notice.borrow_mut().push(match miles_common::keyring::revoke(&paths.device_keys(), &name) {
+                    Ok(_) => json!({ "code": "keyRevoked", "name": name, "ok": true }),
+                    Err(e) => json!({ "code": "keyError", "msg": e }),
+                });
                 let _ = wake_tx.send(());
             }
             _ => {}

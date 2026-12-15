@@ -145,37 +145,7 @@ pub fn migrate_listen_file(config: &Path) -> Vec<String> {
 
 // ---------------------------------------------------------------- 비밀값 보관
 
-/// 나만 읽고 쓸 수 있게 (rw-------)
-pub const PRIVATE_MODE: u32 = 0o600;
-
-/// 접속 키가 든 파일 쓰기: 처음부터 0600 으로 만든 임시 파일에 쓰고 바꿔 넣는다
-/// (잠깐이라도 다른 사용자가 읽을 수 있는 순간이 없고, 쓰다 끊겨도 반쯤 쓴 파일이 남지 않는다).
-pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(&tmp)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    drop(f);
-    // umask 와 상관없이 정확히 0600
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
-    std::fs::rename(&tmp, path)
-}
-
-/// 파일 권한이 0600 보다 넓으면 0600 으로 고친다. 고쳤으면 예전 권한(8진수)을 돌려준다
-pub fn ensure_private(path: &Path) -> std::io::Result<Option<u32>> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(path)?.permissions().mode() & 0o777;
-    if mode & !PRIVATE_MODE == 0 {
-        return Ok(None);
-    }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
-    Ok(Some(mode))
-}
+pub use miles_common::private_file::{ensure_private, write_private};
 
 /// 설정 텍스트에서 `key = ...` 줄만 새 키로 바꾼다 (keyframe 같은 다른 항목, 주석은 그대로). 없으면 덧붙인다
 pub fn replace_key_line(text: &str, key: &str) -> String {
@@ -448,6 +418,100 @@ pub fn check_key(key: &str) -> Result<(), String> {
     }
 }
 
+// ---------------------------------------------------------------- 접속 키 묶음 (기본 키 + 기기별 키)
+
+/// 기본 키(설정 파일의 key)의 이름
+pub const DEFAULT_KEY_NAME: &str = "기본 키";
+
+/// 호스트가 받아들이는 키 하나
+#[derive(Clone)]
+pub struct ActiveKey {
+    /// (이름, 키) 로 정해지는 번호. 같은 키를 다시 읽으면 같은 번호 (세션을 끊지 않도록)
+    pub id: u64,
+    pub name: String,
+    pub psk: [u8; 32],
+}
+
+fn key_id(name: &str, key: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (name, key).hash(&mut h);
+    h.finish()
+}
+
+/// 기기별 키 파일을 읽어 키 묶음을 만든다. 파일이 바뀌었을 때만 다시 읽고, PSK(Argon2, 0.1초 남짓)는 기억해 둔다.
+pub struct KeyLoader {
+    path: PathBuf,
+    default_key: String,
+    signature: Option<Option<(std::time::SystemTime, u64)>>,
+    psk_cache: HashMap<String, [u8; 32]>,
+    derive: fn(&str) -> [u8; 32],
+}
+
+/// 다시 읽은 결과
+pub struct KeyReload {
+    pub keys: Vec<ActiveKey>,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    /// 활동 기록에 남길 문장 (권한 수정, 짧은 키 무시)
+    pub notes: Vec<String>,
+}
+
+impl KeyLoader {
+    pub fn new(path: PathBuf, default_key: &str) -> KeyLoader {
+        Self::with_derive(path, default_key, miles_common::secure::derive_psk)
+    }
+
+    pub fn with_derive(path: PathBuf, default_key: &str, derive: fn(&str) -> [u8; 32]) -> KeyLoader {
+        KeyLoader { path, default_key: default_key.trim().to_string(), signature: None, psk_cache: HashMap::new(), derive }
+    }
+
+    fn file_signature(&self) -> Option<(std::time::SystemTime, u64)> {
+        std::fs::metadata(&self.path).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()))
+    }
+
+    fn psk(&mut self, key: &str) -> [u8; 32] {
+        let derive = self.derive;
+        *self.psk_cache.entry(key.to_string()).or_insert_with(|| derive(key))
+    }
+
+    /// 파일이 바뀌었으면(처음 부를 때 포함) 새 키 묶음. 그대로면 None
+    pub fn reload_if_changed(&mut self, previous: &[ActiveKey]) -> Option<KeyReload> {
+        let sig = self.file_signature();
+        if self.signature == Some(sig) {
+            return None;
+        }
+        self.signature = Some(sig);
+        let mut notes = Vec::new();
+        if sig.is_some() {
+            if let Ok(Some(old)) = ensure_private(&self.path) {
+                notes.push(format!("보안: {} 의 권한을 {old:o} 에서 600 으로 고쳤습니다", self.path.display()));
+            }
+        }
+        let mut keys = Vec::new();
+        if !self.default_key.is_empty() {
+            let k = self.default_key.clone();
+            keys.push(ActiveKey { id: key_id(DEFAULT_KEY_NAME, &k), name: DEFAULT_KEY_NAME.into(), psk: self.psk(&k) });
+        }
+        for dk in miles_common::keyring::load(&self.path) {
+            if let Err(e) = check_key(&dk.key) {
+                notes.push(format!("기기별 키 '{}' 를 쓰지 않습니다: {e}", dk.name));
+                continue;
+            }
+            let psk = self.psk(&dk.key);
+            keys.push(ActiveKey { id: key_id(&dk.name, &dk.key), name: dk.name, psk });
+        }
+        // 지금 쓰는 키만 기억 (철회한 키의 PSK 를 메모리에 남겨 두지 않는다)
+        let live: Vec<[u8; 32]> = keys.iter().map(|k| k.psk).collect();
+        self.psk_cache.retain(|_, p| live.contains(p));
+        let ids: Vec<u64> = keys.iter().map(|k| k.id).collect();
+        let prev_ids: Vec<u64> = previous.iter().map(|k| k.id).collect();
+        let added = keys.iter().filter(|k| !prev_ids.contains(&k.id)).map(|k| k.name.clone()).collect();
+        let removed = previous.iter().filter(|k| !ids.contains(&k.id)).map(|k| k.name.clone()).collect();
+        Some(KeyReload { keys, added, removed, notes })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,6 +756,50 @@ mod tests {
         assert!(std::fs::read_to_string(&p).unwrap().contains("key = \"NEW-KEY\""));
         migrate_listen_file(&p);
         assert_eq!(mode(&backup_path(&p)), 0o600, ".bak 에도 키가 있으므로 0600");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn fake_derive(k: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for (i, b) in k.bytes().enumerate() {
+            out[i % 32] ^= b.wrapping_add(i as u8);
+        }
+        out
+    }
+
+    #[test]
+    fn key_loader_tracks_added_and_revoked_keys() {
+        let d = tmp_dir("keys");
+        let p = d.join(miles_common::keyring::FILE_NAME);
+        let mut l = KeyLoader::with_derive(p.clone(), "AAAAA-BBBBB-CCCCC-DDDDD", fake_derive);
+
+        // 파일이 없으면 기본 키만
+        let r = l.reload_if_changed(&[]).unwrap();
+        assert_eq!(r.keys.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), vec![DEFAULT_KEY_NAME]);
+        let mut cur = r.keys;
+        assert!(l.reload_if_changed(&cur).is_none(), "바뀐 게 없으면 None");
+
+        let air = miles_common::keyring::add(&p, "mac-air").unwrap();
+        miles_common::keyring::add(&p, "phone").unwrap();
+        std::fs::write(&p, std::fs::read_to_string(&p).unwrap() + "short = \"abc\"\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let r = l.reload_if_changed(&cur).unwrap();
+        assert_eq!(r.added, vec!["mac-air".to_string(), "phone".to_string()]);
+        assert!(r.removed.is_empty());
+        assert!(r.notes.iter().any(|n| n.contains("'short'")), "짧은 키는 건너뛰고 알림: {:?}", r.notes);
+        assert!(r.notes.iter().any(|n| n.contains("600")), "직접 쓴 파일의 권한도 고침: {:?}", r.notes);
+        let air_id = r.keys.iter().find(|k| k.name == "mac-air").unwrap().id;
+        assert_eq!(r.keys.iter().find(|k| k.name == "mac-air").unwrap().psk, fake_derive(&air.key));
+        cur = r.keys;
+
+        miles_common::keyring::revoke(&p, "mac-air").unwrap();
+        let r = l.reload_if_changed(&cur).unwrap();
+        assert_eq!(r.removed, vec!["mac-air".to_string()]);
+        assert!(r.keys.iter().all(|k| k.id != air_id));
+        assert_eq!(r.keys.len(), 2, "기본 키 + phone");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

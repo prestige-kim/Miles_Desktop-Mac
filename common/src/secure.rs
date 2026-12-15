@@ -173,7 +173,20 @@ pub fn client_handshake(mut stream: TcpStream, psk: &[u8; 32]) -> Result<Channel
 
 /// 호스트 측 핸드셰이크 1단계: 매직/버전 확인.
 /// `blocked` 가 true 면 차단 상태를 알리고 실패를 반환한다.
-pub fn host_handshake(mut stream: TcpStream, psk: &[u8; 32], blocked: bool) -> Result<Channel, HandshakeError> {
+pub fn host_handshake(stream: TcpStream, psk: &[u8; 32], blocked: bool) -> Result<Channel, HandshakeError> {
+    host_handshake_multi(stream, std::slice::from_ref(psk), blocked).map(|(ch, _)| ch)
+}
+
+/// 여러 접속 키(기기별 키) 중 하나로 들어오는 연결을 받는다. 성공하면 맞은 키의 순번도 돌려준다.
+///
+/// 통신 규약은 [`host_handshake`] 와 똑같다. NNpsk0 의 첫 메시지는 PSK 로 인증(AEAD 태그)되므로
+/// 호스트가 키마다 응답자 상태를 만들어 첫 메시지를 확인해 보고, 확인되는 키로 계속한다
+/// (해시 연산뿐이라 키가 몇 개여도 부담이 없다).
+pub fn host_handshake_multi(
+    mut stream: TcpStream,
+    psks: &[[u8; 32]],
+    blocked: bool,
+) -> Result<(Channel, usize), HandshakeError> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -196,19 +209,26 @@ pub fn host_handshake(mut stream: TcpStream, psk: &[u8; 32], blocked: bool) -> R
     }
     stream.write_all(&[STATUS_OK])?;
 
-    let mut hs = Builder::new(NOISE_PARAMS.parse()?).psk(0, psk)?.prologue(PROLOGUE)?.build_responder()?;
     let msg1 = read_frame(&mut stream, 1024)?;
     let mut payload = [0u8; 256];
-    if hs.read_message(&msg1, &mut payload).is_err() {
+    let mut found = None;
+    for (i, psk) in psks.iter().enumerate() {
+        let mut hs = Builder::new(NOISE_PARAMS.parse()?).psk(0, psk)?.prologue(PROLOGUE)?.build_responder()?;
+        if hs.read_message(&msg1, &mut payload).is_ok() {
+            found = Some((i, hs));
+            break;
+        }
+    }
+    let Some((index, mut hs)) = found else {
         let _ = write_frame(&mut stream, &[]);
         let _ = stream.shutdown(Shutdown::Both);
         return Err(HandshakeError::AuthFailed);
-    }
+    };
     let mut buf = [0u8; 256];
     let n = hs.write_message(&[], &mut buf)?;
     write_frame(&mut stream, &buf[..n])?;
     let ts = hs.into_stateless_transport_mode()?;
-    Channel::new(stream, ts)
+    Ok((Channel::new(stream, ts)?, index))
 }
 
 // ---------------------------------------------------------------- 전송 계층
@@ -386,6 +406,36 @@ mod tests {
         ch.writer.send(b"ping").unwrap();
         assert_eq!(ch.reader.recv().unwrap(), b"ping");
         host.join().unwrap();
+    }
+
+    #[test]
+    fn multi_key_host_finds_the_matching_key() {
+        let keys = [derive_psk("default"), derive_psk("mac-air"), derive_psk("phone")];
+        for (client_key, expect) in [("phone", Some(2)), ("default", Some(0)), ("revoked", None)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let host = std::thread::spawn(move || {
+                let (s, _) = listener.accept().unwrap();
+                match host_handshake_multi(s, &keys, false) {
+                    Ok((mut ch, i)) => {
+                        let m = ch.reader.recv().unwrap();
+                        ch.writer.send(&m).unwrap();
+                        Some(i)
+                    }
+                    Err(HandshakeError::AuthFailed) => None,
+                    Err(e) => panic!("{e}"),
+                }
+            });
+            let s = TcpStream::connect(addr).unwrap();
+            match client_handshake(s, &derive_psk(client_key)) {
+                Ok(mut ch) => {
+                    ch.writer.send(b"hi").unwrap();
+                    assert_eq!(ch.reader.recv().unwrap(), b"hi");
+                }
+                Err(e) => assert!(matches!(e, HandshakeError::AuthFailed), "{e}"),
+            }
+            assert_eq!(host.join().unwrap(), expect, "클라이언트 키 {client_key}");
+        }
     }
 
     #[test]

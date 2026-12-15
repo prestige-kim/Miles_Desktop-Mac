@@ -4,9 +4,13 @@
 //! - [`secure`]: Noise(NNpsk0) 기반 인증 + 암호화 TCP 채널
 //! - [`config`]: `key = value` 형식의 간단한 설정 파서
 //! - [`presence`]: 호스트/클라이언트를 동시에 하지 않도록 서로 알리는 표시 파일
+//! - [`keyring`]: 기기별 접속 키 파일
+//! - [`private_file`]: 접속 키가 든 파일을 0600 으로 쓰기
 
 pub mod config;
+pub mod keyring;
 pub mod presence;
+pub mod private_file;
 pub mod proto;
 pub mod secure;
 

@@ -254,7 +254,6 @@ ctrl_as_command = false
         if let Some(p) = &key_problem {
             eprintln!("⚠ {p}");
         }
-        let psk = secure::derive_psk(&key);
 
         // always(기본): 공유가 켜져 있는 동안 잠자기 방지 / session: 접속 중에만
         let keep_awake_always = !cfg.string_or("keep_awake", "always").eq_ignore_ascii_case("session");
@@ -312,7 +311,6 @@ ctrl_as_command = false
         println!("──────────────────────────────────────────────");
 
         let settings = Arc::new(settings);
-        let psk = Arc::new(psk);
         let hub = Arc::new(Hub::default());
         if let Some(dir) = flag.parent() {
             hub.set_state_dir(dir.to_path_buf());
@@ -339,6 +337,31 @@ ctrl_as_command = false
             }
         }
         let limiter = Arc::new(Mutex::new(security::Limiter::default()));
+        // 접속 키: 기본 키(설정의 key) + 기기별 키(host-keys.conf). 파일이 바뀌면 다시 읽는다
+        let mut key_loader = security::KeyLoader::new(flag.with_file_name(miles_common::keyring::FILE_NAME), &key);
+        let keys: Arc<std::sync::RwLock<Arc<Vec<security::ActiveKey>>>> = Arc::new(Default::default());
+        let mut reload_keys = |hub: &Hub| {
+            let prev = keys.read().unwrap().clone();
+            let Some(r) = key_loader.reload_if_changed(&prev) else { return };
+            for n in r.notes {
+                hub.event("error", n);
+            }
+            let first = prev.is_empty();
+            if !first {
+                for name in &r.added {
+                    hub.event("on", format!("기기별 키 추가: {name}"));
+                }
+                for name in &r.removed {
+                    hub.event("off", format!("기기별 키 철회: {name} (이 키로는 더 접속할 수 없습니다)"));
+                }
+            }
+            let ids = r.keys.iter().map(|k| k.id).collect();
+            *keys.write().unwrap() = Arc::new(r.keys);
+            if let Some(name) = hub.set_valid_keys(ids) {
+                hub.event("off", format!("철회된 키('{name}')로 제어 중이던 연결을 끊었습니다"));
+            }
+        };
+        reload_keys(&hub);
 
         // 접속 대기 루프. '꺼짐' 표시 파일을 주기적으로 확인해서
         // 꺼지면 포트를 닫고 현재 연결을 끊으며, 다시 켜지면 포트를 연다.
@@ -354,6 +377,7 @@ ctrl_as_command = false
             if last_check.elapsed() >= Duration::from_millis(400) {
                 last_check = Instant::now();
                 let now = flag.exists();
+                reload_keys(&hub);
                 if disabled != Some(now) {
                     disabled = Some(now);
                     hub.disabled.store(now, Ordering::SeqCst);
@@ -442,7 +466,7 @@ ctrl_as_command = false
                 continue;
             };
             let settings = settings.clone();
-            let psk = psk.clone();
+            let keys = keys.read().unwrap().clone();
             let hub = hub.clone();
             let limiter = limiter.clone();
             let gate = gate.clone();
@@ -457,14 +481,21 @@ ctrl_as_command = false
                     return;
                 }
                 let block = limiter.lock().unwrap().check(peer.ip(), Instant::now());
-                match secure::host_handshake(stream, &psk, block != security::Block::No) {
-                    Ok(ch) => {
+                let psks: Vec<[u8; 32]> = keys.iter().map(|k| k.psk).collect();
+                match secure::host_handshake_multi(stream, &psks, block != security::Block::No) {
+                    Ok((ch, i)) => {
+                        let key = &keys[i];
                         limiter.lock().unwrap().success(peer.ip());
                         if hub.disabled.load(Ordering::SeqCst) {
                             log!("꺼짐 상태라 접속을 끊습니다: {peer}");
                             return;
                         }
-                        session::run(ch, peer, (*settings).clone(), &hub);
+                        if !hub.key_valid(key.id) {
+                            log!("방금 철회된 키라 접속을 끊습니다: {peer}");
+                            return;
+                        }
+                        let auth = session::AuthKey { id: key.id, name: key.name.clone() };
+                        session::run(ch, peer, (*settings).clone(), &hub, auth);
                     }
                     Err(HandshakeError::AuthFailed) => {
                         hub.event("auth", format!("인증 실패: {} (접속 키 불일치)", peer.ip()));

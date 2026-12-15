@@ -391,6 +391,12 @@ footer .sp { flex: 1; }
                 <button class="icon-btn" data-copy="key" data-i18n-title="info.copyKey" title="접속 키 복사"><svg class="ico"><use href="#i-copy"/></svg></button></div>
               <div class="kv-row"><span class="k" data-i18n="info.port">포트</span><span class="v num" id="portVal">-</span></div>
             </div>
+            <div class="section-label" data-i18n="dk.title">기기별 키</div>
+            <div class="list" id="dkList"></div>
+            <div class="direct">
+              <input class="input" id="dkName" data-i18n-ph="dk.ph" placeholder="새 키 이름 (예: mac-air)" maxlength="32" spellcheck="false" autocomplete="off">
+              <button class="btn ghost sm" id="dkAdd"><svg class="ico"><use href="#i-key"/></svg><span data-i18n="dk.add">추가</span></button>
+            </div>
             <p class="hint" data-i18n-html="info.hint">다른 기기의 Miles Desktop에서 <b>다른 기기에 연결</b>을 열고 이 기기를 고른 뒤, 접속 키를 입력하면 연결됩니다.</p>
             <div class="btn-row">
               <button class="btn ghost sm flex" id="openLog"><svg class="ico"><use href="#i-file"/></svg><span data-i18n="btn.log">로그</span></button>
@@ -684,6 +690,17 @@ footer .sp { flex: 1; }
       "{name} utilise cet appareil. Si vous terminez, la connexion sera coupée immédiatement et aucun appareil ne pourra se connecter tant que vous n'aurez pas réactivé le partage.",
     ],
     // 대시보드(Rust)가 보내는 알림: rdNotice({ code, ... })
+    'dk.title': ["기기별 키", "按设备的密钥", "デバイス別キー", "Per-device keys", "Ключи устройств", "Claves por equipo", "Geräteschlüssel", "Clés par appareil"],
+    'dk.ph': ["새 키 이름 (예: mac-air)", "新密钥名称（例：mac-air）", "新しいキーの名前（例: mac-air）", "New key name (e.g. mac-air)", "Имя нового ключа (напр. mac-air)", "Nombre de la clave (p. ej. mac-air)", "Name des Schlüssels (z. B. mac-air)", "Nom de la clé (ex. mac-air)"],
+    'dk.add': ["추가", "添加", "追加", "Add", "Добавить", "Añadir", "Hinzufügen", "Ajouter"],
+    'dk.revoke': ["철회", "撤销", "失効", "Revoke", "Отозвать", "Revocar", "Widerrufen", "Révoquer"],
+    'dk.confirm': ["정말 철회", "确认撤销", "本当に失効", "Confirm", "Подтвердить", "Confirmar", "Bestätigen", "Confirmer"],
+    'dk.none': ["기기별 키가 없습니다. 기본 키만 쓰입니다.", "没有按设备的密钥，仅使用默认密钥。", "デバイス別キーはありません。既定のキーのみ使われます。", "No per-device keys. Only the default key is used.", "Ключей устройств нет. Используется только основной ключ.", "No hay claves por equipo. Solo se usa la clave predeterminada.", "Keine Geräteschlüssel. Nur der Standardschlüssel wird verwendet.", "Aucune clé par appareil. Seule la clé par défaut est utilisée."],
+    'dk.copy': ["키 복사", "复制密钥", "キーをコピー", "Copy key", "Копировать ключ", "Copiar clave", "Schlüssel kopieren", "Copier la clé"],
+    'n.keyAdded': ["'{name}' 키를 만들고 복사했습니다. 그 기기에서 연결할 때 붙여 넣으세요", "已创建并复制密钥“{name}”。在该设备连接时粘贴", "キー「{name}」を作成してコピーしました。そのデバイスで接続するときに貼り付けてください", "Created and copied key '{name}'. Paste it when connecting from that device", "Ключ «{name}» создан и скопирован. Вставьте его при подключении с того устройства", "Clave «{name}» creada y copiada. Péguela al conectarse desde ese equipo", "Schlüssel „{name}“ erstellt und kopiert. Beim Verbinden auf dem Gerät einfügen", "Clé « {name} » créée et copiée. Collez-la lors de la connexion depuis cet appareil"],
+    'n.keyRevoked': ["'{name}' 키를 철회했습니다. 이 키로 연결된 기기는 바로 끊깁니다", "已撤销密钥“{name}”。使用该密钥的连接将立即断开", "キー「{name}」を失効しました。このキーで接続中のデバイスはすぐに切断されます", "Revoked key '{name}'. Devices connected with it are disconnected right away", "Ключ «{name}» отозван. Подключённые с ним устройства сразу отключаются", "Clave «{name}» revocada. Los equipos conectados con ella se desconectan al instante", "Schlüssel „{name}“ widerrufen. Damit verbundene Geräte werden sofort getrennt", "Clé « {name} » révoquée. Les appareils connectés avec elle sont déconnectés immédiatement"],
+    'n.keyError': ["{msg}", "{msg}", "{msg}", "{msg}", "{msg}", "{msg}", "{msg}", "{msg}"],
+    'toast.dkCopied': ["키를 복사했습니다", "已复制密钥", "キーをコピーしました", "Key copied", "Ключ скопирован", "Clave copiada", "Schlüssel kopiert", "Clé copiée"],
     'n.noAddr': ['주소를 입력하세요', '请输入地址', 'アドレスを入力してください', 'Enter an address', 'Введите адрес', 'Introduzca una dirección', 'Geben Sie eine Adresse ein', 'Saisissez une adresse'],
     'n.noKey': ['접속 키가 필요합니다', '需要访问密钥', 'アクセスキーが必要です', 'An access key is required', 'Нужен ключ доступа', 'Se necesita la clave de acceso', 'Ein Zugangsschlüssel ist erforderlich', "Une clé d'accès est requise"],
     'n.hostLive': ['이 기기가 지금 다른 기기에서 원격 제어되고 있어 연결할 수 없습니다. 그 연결이 끝난 뒤 다시 시도하세요', '此设备正被其他设备远程控制，无法连接。请在该连接结束后重试', 'このデバイスは現在ほかのデバイスから遠隔操作されているため接続できません。その接続が終わってから再度お試しください', 'This device is being remotely controlled by another device, so it cannot connect. Try again after that session ends', 'Это устройство сейчас управляется удалённо с другого устройства, поэтому подключиться нельзя. Повторите попытку после завершения того сеанса', 'Este equipo está siendo controlado de forma remota por otro y no puede conectarse. Inténtelo de nuevo cuando termine esa sesión', 'Dieses Gerät wird gerade von einem anderen Gerät ferngesteuert und kann sich nicht verbinden. Versuchen Sie es nach dem Ende dieser Sitzung erneut', 'Cet appareil est contrôlé à distance par un autre appareil et ne peut pas se connecter. Réessayez une fois cette session terminée'],
@@ -747,7 +764,7 @@ footer .sp { flex: 1; }
     [/^같은 기기\((\S+)\)의 재접속: 이전 연결을 대신합니다$/, 'hev.replace', ['ip']],
     [/^대기: (\S+) — (.*)$/, 'hev.wait', ['ip', 'why']],
     [/^대기 중이던 (\S+) 의 연결이 끊겼습니다$/, 'hev.leave', ['ip']],
-    [/^연결됨: (\S+) — 제어 시작$/, 'hev.connect', ['ip']],
+    [/^연결됨: (\S+) — 제어 시작(?: · .*)?$/, 'hev.connect', ['ip']],
     [/^연결 종료: (\S+) \((.*)\) · 평균 프레임 왕복 (\d+)ms$/, 'hev.disconnect', ['ip', 'reason', 'rtt']],
     [/^이 기기에서 다른 기기에 연결 중$/, 'why.local', []],
     [/^같은 기기의 다른 창이 사용 중$/, 'why.same', []],
@@ -998,7 +1015,29 @@ footer .sp { flex: 1; }
     $('keyEye').innerHTML = icon(keyShown ? 'eye-off' : 'eye');
     $('keyEye').title = t(keyShown ? 'info.hideKey' : 'info.showKey');
     $('infoCard').style.opacity = st === 'unsupported' ? '.5' : '';
+    renderDeviceKeys();
     $('openFolder').style.display = S.os === 'windows' ? '' : 'none';
+  }
+
+  // 기기별 키: 철회는 두 번 눌러야 한다 (첫 번째 누름은 3초 동안 '정말 철회')
+  let dkArmed = null, dkArmedUntil = 0;
+  function renderDeviceKeys() {
+    const list = (S && S.deviceKeys) || [];
+    if (dkArmed && Date.now() > dkArmedUntil) dkArmed = null;
+    const html = !list.length ? `<div class="empty">${esc(t('dk.none'))}</div>` : list.map((k) => `
+      <div class="row"><div class="main"><div class="name"><span class="n">${esc(k.name)}</span></div>
+        <div class="sub"><span class="mono">${esc(keyShown ? k.key : k.key.replace(/[A-Za-z0-9]/g, '•'))}</span></div></div>
+        <div class="acts">
+          <button class="icon-btn" data-dk-copy="${esc(k.name)}" title="${esc(t('dk.copy'))}"><svg class="ico"><use href="#i-copy"/></svg></button>
+          <button class="btn danger sm" data-dk-revoke="${esc(k.name)}">${esc(t(dkArmed === k.name ? 'dk.confirm' : 'dk.revoke'))}</button>
+        </div></div>`).join('');
+    if ($('dkList').dataset.html !== html) { $('dkList').innerHTML = html; $('dkList').dataset.html = html; }
+  }
+  function addDeviceKey() {
+    const name = $('dkName').value.trim();
+    if (!name) { $('dkName').focus(); return; }
+    send({ cmd: 'keyAdd', name });
+    $('dkName').value = '';
   }
 
   const HOST_EV = {
@@ -1156,7 +1195,7 @@ footer .sp { flex: 1; }
   // 대시보드의 알림: { code, name, path, err } (예전 형식: 글 그대로)
   window.rdNotice = (n) => {
     opening = {};
-    toast(typeof n === 'string' ? n : t('n.' + n.code, n), true);
+    toast(typeof n === 'string' ? n : t('n.' + n.code, n), !(n && n.ok));
     render();
   };
 
@@ -1195,6 +1234,18 @@ footer .sp { flex: 1; }
     if (x) { send({ cmd: 'close', id: Number(x.dataset.close) }); x.disabled = true; }
     const f = e.target.closest('[data-forget]');
     if (f) { send({ cmd: 'forget', host: f.dataset.forget }); toast(t('toast.forgot')); }
+    const dkc = e.target.closest('[data-dk-copy]');
+    if (dkc && S) {
+      const k = (S.deviceKeys || []).find((x) => x.name === dkc.dataset.dkCopy);
+      if (k) { send({ cmd: 'copy', text: k.key }); toast(t('toast.dkCopied')); }
+    }
+    const dkr = e.target.closest('[data-dk-revoke]');
+    if (dkr) {
+      const name = dkr.dataset.dkRevoke;
+      if (dkArmed === name && Date.now() <= dkArmedUntil) { send({ cmd: 'keyRevoke', name }); dkArmed = null; }
+      else { dkArmed = name; dkArmedUntil = Date.now() + 3000; setTimeout(() => S && renderDeviceKeys(), 3100); }
+      renderDeviceKeys();
+    }
     const cp = e.target.closest('[data-copy]');
     if (cp && S) {
       const text = cp.dataset.copy === 'key' ? S.key : (S.tailscale && S.tailscale.selfIp);
@@ -1203,6 +1254,8 @@ footer .sp { flex: 1; }
     if (!e.target.closest('#langWrap')) closeLangMenu();
   });
   $('keyEye').addEventListener('click', () => { keyShown = !keyShown; if (S) renderInfo(hostState(S)); });
+  $('dkAdd').addEventListener('click', addDeviceKey);
+  $('dkName').addEventListener('keydown', (e) => { if (e.key === 'Enter') addDeviceKey(); });
 
   // 화면 테마 (다크 / 라이트). 선택은 상태 폴더에 저장되어 다음에 열 때도 유지된다
   function paintThemeBtn() {

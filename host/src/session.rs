@@ -65,6 +65,9 @@ pub struct Shared {
     next_monitor: AtomicBool,
     mapping: Mutex<Option<Mapping>>,
     pub(crate) rtt_ms: Mutex<f64>,
+    /// 이 연결이 인증에 쓴 키 (기기별 키를 철회하면 그 키의 연결을 끊는다)
+    pub key_id: u64,
+    pub key_name: String,
 }
 
 impl Shared {
@@ -89,6 +92,8 @@ impl Shared {
             next_monitor: AtomicBool::new(false),
             mapping: Mutex::new(None),
             rtt_ms: Mutex::new(0.0),
+            key_id: 0,
+            key_name: String::new(),
         })
     }
 
@@ -139,7 +144,13 @@ impl Shared {
 /// 인증된 연결로 세션을 실행. 연결이 끝날 때까지 반환하지 않는다.
 ///
 /// 다른 기기가 제어 중이면 그 연결이 끝날 때까지 대기한다 (hub.rs 참고).
-pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
+/// 인증에 쓴 키 (번호, 이름)
+pub struct AuthKey {
+    pub id: u64,
+    pub name: String,
+}
+
+pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub, key: AuthKey) {
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let control = match ch.control.try_clone() {
         Ok(c) => c,
@@ -160,6 +171,8 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
         next_monitor: AtomicBool::new(false),
         mapping: Mutex::new(None),
         rtt_ms: Mutex::new(0.0),
+        key_id: key.id,
+        key_name: key.name,
     });
 
     let Channel { mut reader, mut writer, control: _ } = ch;
@@ -171,6 +184,12 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
     loop {
         if hub.disabled.load(Ordering::Relaxed) {
             hub.leave_waiting(peer);
+            return;
+        }
+        // 기다리는 동안 이 연결의 키가 철회됐으면 들여보내지 않는다
+        if !hub.key_valid(sh.key_id) {
+            hub.leave_waiting(peer);
+            hub.event("blocked", format!("철회된 키('{}')로 기다리던 {} 의 연결을 끊습니다", sh.key_name, peer.ip()));
             return;
         }
         let local_busy = hub.local_client_busy();
@@ -235,7 +254,7 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
         hub.release(&sh);
         return;
     }
-    hub.event("connect", format!("연결됨: {} — 제어 시작", peer.ip()));
+    hub.event("connect", format!("연결됨: {} — 제어 시작 · 키: {}", peer.ip(), sh.key_name));
 
     let writer_thread = {
         let sh = sh.clone();

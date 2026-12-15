@@ -49,6 +49,8 @@ pub struct Hub {
     events: Mutex<VecDeque<(u64, &'static str, String)>>,
     /// 상태 폴더 (호스트/클라이언트 동시 사용 방지 표시 파일 위치)
     state_dir: OnceLock<PathBuf>,
+    /// 지금 받아들이는 키 번호들 (None = 아직 정하지 않음: 모두 유효)
+    valid_keys: Mutex<Option<Vec<u64>>>,
 }
 
 impl Hub {
@@ -79,6 +81,19 @@ impl Hub {
                 presence::clear_host_live(d);
             }
         }
+    }
+
+    /// 받아들이는 키가 바뀌었다 (기기별 키 추가·철회). 철회된 키로 제어 중인 연결은 바로 끊고 그 키 이름을 돌려준다
+    pub fn set_valid_keys(&self, ids: Vec<u64>) -> Option<String> {
+        *self.valid_keys.lock().unwrap() = Some(ids.clone());
+        let a = self.active.lock().unwrap();
+        let s = a.as_ref().filter(|s| !ids.contains(&s.key_id))?;
+        s.shutdown();
+        Some(s.key_name.clone())
+    }
+
+    pub fn key_valid(&self, id: u64) -> bool {
+        self.valid_keys.lock().unwrap().as_ref().is_none_or(|v| v.contains(&id))
     }
 
     pub fn set_note(&self, s: &str) {
@@ -229,8 +244,9 @@ pub fn spawn_status_writer(hub: Arc<Hub>, path: PathBuf, port: u16, host_name: S
                         let (w, h) = *s.size.lock().unwrap();
                         let rtt = *s.rtt_ms.lock().unwrap();
                         format!(
-                            "{{\"addr\":\"{}\",\"since\":{},\"rtt\":{:.1},\"fps\":{:.1},\"kbps\":{:.0},\"w\":{},\"h\":{}}}",
+                            "{{\"addr\":\"{}\",\"key\":\"{}\",\"since\":{},\"rtt\":{:.1},\"fps\":{:.1},\"kbps\":{:.0},\"w\":{},\"h\":{}}}",
                             s.peer.ip(),
+                            esc(&s.key_name),
                             s.since_ms,
                             rtt,
                             fps,
@@ -391,6 +407,23 @@ mod tests {
         assert_ne!(after["updated"], first["updated"]);
         assert_eq!(after["events"][0]["m"], "새 활동");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn revoking_a_key_kicks_its_session_only() {
+        let hub = Hub::default();
+        let mut air = Shared::for_test(addr("100.1.1.1:5000"));
+        Arc::get_mut(&mut air).unwrap().key_id = 7;
+        assert!(granted(hub.claim(&air)));
+        assert!(hub.key_valid(7) && hub.key_valid(8), "정하기 전에는 모두 유효");
+        // 다른 키만 철회: 그대로
+        assert_eq!(hub.set_valid_keys(vec![7]), None);
+        assert!(!air.stop.load(Ordering::SeqCst));
+        assert!(!hub.key_valid(8));
+        // 이 연결의 키 철회: 끊긴다
+        assert!(hub.set_valid_keys(vec![1]).is_some());
+        assert!(air.stop.load(Ordering::SeqCst));
+        assert!(!hub.key_valid(7));
     }
 
     #[test]
