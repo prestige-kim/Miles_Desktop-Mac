@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use miles_common::DEFAULT_PORT;
 
 /// 설정에 listen 이 없을 때 쓰는 값
-pub const DEFAULT_LISTEN: &str = "tailscale:47800";
+pub const DEFAULT_LISTEN: &str = "netbird:47800";
 
 /// 설정 파일을 한 번 이전했다는 표시 (사용자가 다시 0.0.0.0 으로 바꾸면 경고만 하고 또 바꾸지 않는다)
 const MIGRATED_MARK: &str = "# miles-migrated: listen";
@@ -20,8 +20,8 @@ const MIGRATED_MARK: &str = "# miles-migrated: listen";
 /// 설정의 listen 값
 #[derive(Debug, PartialEq)]
 pub enum Listen {
-    /// Tailscale 주소에서만 (주소는 bind 할 때마다 다시 찾는다)
-    Tailscale(u16),
+    /// NetBird 주소에서만 (주소는 bind 할 때마다 다시 찾는다)
+    Netbird(u16),
     /// 그대로 bind 할 주소
     Addr(String),
 }
@@ -32,10 +32,10 @@ pub fn parse_listen(s: &str) -> Listen {
         Some((h, p)) if p.parse::<u16>().is_ok() => (h, p.parse().unwrap()),
         _ => (s, DEFAULT_PORT),
     };
-    if head.eq_ignore_ascii_case("tailscale") {
-        Listen::Tailscale(port)
-    } else if s.eq_ignore_ascii_case("tailscale") {
-        Listen::Tailscale(DEFAULT_PORT)
+    if head.eq_ignore_ascii_case("netbird") {
+        Listen::Netbird(port)
+    } else if s.eq_ignore_ascii_case("netbird") {
+        Listen::Netbird(DEFAULT_PORT)
     } else {
         Listen::Addr(s.to_string())
     }
@@ -76,7 +76,7 @@ pub enum ListenMigration {
     WarnOnly { value: String },
 }
 
-/// 설정 텍스트의 listen 이 0.0.0.0 이면 tailscale:<포트> 로 바꾼 텍스트를 만든다 (한 번만).
+/// 설정 텍스트의 listen 이 0.0.0.0 이면 netbird:<포트> 로 바꾼 텍스트를 만든다 (한 번만).
 pub fn migrate_listen_text(text: &str) -> ListenMigration {
     let already = text.lines().any(|l| l.trim_start().starts_with(MIGRATED_MARK));
     let mut out = Vec::new();
@@ -89,7 +89,7 @@ pub fn migrate_listen_text(text: &str) -> ListenMigration {
                         if already {
                             return ListenMigration::WarnOnly { value: v };
                         }
-                        let new = format!("tailscale:{port}");
+                        let new = format!("netbird:{port}");
                         out.push(format!("{MIGRATED_MARK} {v} → {new} (원본: .bak)"));
                         out.push(format!("listen = {new}"));
                         found = Some((v, new));
@@ -124,7 +124,7 @@ pub fn migrate_listen_file(config: &Path) -> Vec<String> {
     match migrate_listen_text(&text) {
         ListenMigration::None => Vec::new(),
         ListenMigration::WarnOnly { value } => vec![format!(
-            "보안 경고: listen = {value} 라서 같은 네트워크의 모든 기기가 접속을 시도할 수 있습니다 (tailscale:포트 권장)"
+            "보안 경고: listen = {value} 라서 같은 네트워크의 모든 기기가 접속을 시도할 수 있습니다 (netbird:포트 권장)"
         )],
         ListenMigration::Migrated { text: new_text, old, new } => {
             let bak = backup_path(config);
@@ -530,10 +530,10 @@ mod tests {
 
     #[test]
     fn listen_values() {
-        assert_eq!(parse_listen("tailscale:47800"), Listen::Tailscale(47800));
-        assert_eq!(parse_listen("Tailscale:5000"), Listen::Tailscale(5000));
-        assert_eq!(parse_listen("tailscale"), Listen::Tailscale(DEFAULT_PORT));
-        assert_eq!(parse_listen(DEFAULT_LISTEN), Listen::Tailscale(47800));
+        assert_eq!(parse_listen("netbird:47800"), Listen::Netbird(47800));
+        assert_eq!(parse_listen("NetBird:5000"), Listen::Netbird(5000));
+        assert_eq!(parse_listen("netbird"), Listen::Netbird(DEFAULT_PORT));
+        assert_eq!(parse_listen(DEFAULT_LISTEN), Listen::Netbird(47800));
         assert_eq!(parse_listen("0.0.0.0:47800"), Listen::Addr("0.0.0.0:47800".into()));
         assert_eq!(parse_listen("[::]:47800"), Listen::Addr("[::]:47800".into()));
     }
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(is_wildcard(&parse_listen("0.0.0.0:47800")), Some(47800));
         assert_eq!(is_wildcard(&parse_listen("[::]:5000")), Some(5000));
         assert_eq!(is_wildcard(&parse_listen("100.64.1.2:47800")), None);
-        assert_eq!(is_wildcard(&parse_listen("tailscale:47800")), None);
+        assert_eq!(is_wildcard(&parse_listen("netbird:47800")), None);
     }
 
     #[test]
@@ -552,20 +552,20 @@ mod tests {
         let ListenMigration::Migrated { text: out, old, new } = migrate_listen_text(text) else {
             panic!("이전되어야 함")
         };
-        assert_eq!((old.as_str(), new.as_str()), ("0.0.0.0:5000", "tailscale:5000"));
-        assert!(out.contains("\nlisten = tailscale:5000\n"));
+        assert_eq!((old.as_str(), new.as_str()), ("0.0.0.0:5000", "netbird:5000"));
+        assert!(out.contains("\nlisten = netbird:5000\n"));
         assert!(out.contains("key = \"ABC\"") && out.contains("listen_note = x"));
         assert!(!out.contains("listen = 0.0.0.0"));
         // 다시 돌려도 바뀌지 않음
         assert_eq!(migrate_listen_text(&out), ListenMigration::None);
         // 사용자가 일부러 다시 0.0.0.0 으로 바꾸면 경고만
-        let back = out.replace("listen = tailscale:5000", "listen = 0.0.0.0:5000");
+        let back = out.replace("listen = netbird:5000", "listen = 0.0.0.0:5000");
         assert_eq!(migrate_listen_text(&back), ListenMigration::WarnOnly { value: "0.0.0.0:5000".into() });
     }
 
     #[test]
     fn leaves_safe_or_commented_listen_alone() {
-        assert_eq!(migrate_listen_text("listen = tailscale:47800\n"), ListenMigration::None);
+        assert_eq!(migrate_listen_text("listen = netbird:47800\n"), ListenMigration::None);
         assert_eq!(migrate_listen_text("# listen = 0.0.0.0:47800\n"), ListenMigration::None);
         assert_eq!(migrate_listen_text("key = \"x\"\n"), ListenMigration::None);
     }
@@ -579,7 +579,7 @@ mod tests {
         let msgs = migrate_listen_file(&conf);
         assert_eq!(msgs.len(), 1, "{msgs:?}");
         assert_eq!(std::fs::read_to_string(backup_path(&conf)).unwrap(), "listen = 0.0.0.0:47800\nkey = \"K\"\n");
-        assert!(std::fs::read_to_string(&conf).unwrap().contains("listen = tailscale:47800"));
+        assert!(std::fs::read_to_string(&conf).unwrap().contains("listen = netbird:47800"));
         assert!(migrate_listen_file(&conf).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -773,11 +773,11 @@ mod tests {
 
     #[test]
     fn replace_key_line_touches_only_key() {
-        let text = "# key = \"old-comment\"\nkeyframe_interval = 120\nkey_hint = x\n  KEY = \"OLD\" # 주석\nlisten = tailscale:47800\n";
+        let text = "# key = \"old-comment\"\nkeyframe_interval = 120\nkey_hint = x\n  KEY = \"OLD\" # 주석\nlisten = netbird:47800\n";
         let out = replace_key_line(text, "NEW");
         assert_eq!(
             out,
-            "# key = \"old-comment\"\nkeyframe_interval = 120\nkey_hint = x\nkey = \"NEW\"\nlisten = tailscale:47800\n"
+            "# key = \"old-comment\"\nkeyframe_interval = 120\nkey_hint = x\nkey = \"NEW\"\nlisten = netbird:47800\n"
         );
         // key 줄이 없으면 덧붙인다
         assert_eq!(replace_key_line("keyframe = 1\n", "N"), "keyframe = 1\nkey = \"N\"\n");

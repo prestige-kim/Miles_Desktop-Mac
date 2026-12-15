@@ -75,7 +75,7 @@ impl Drop for KeepAwake {
 
 /// 상시 호스트 모드: 접속이 없을 때도 시스템이 유휴 잠자기에 들어가지 않게 한다
 /// (`caffeinate -i -w <호스트 pid>`). 화면은 꺼질 수 있다 (-d 를 쓰지 않음).
-/// 잠들면 Tailscale 도 멈춰서 밖에서 접속할 수 없기 때문.
+/// 잠들면 NetBird 도 멈춰서 밖에서 접속할 수 없기 때문.
 pub struct IdleSleepGuard(Child);
 
 impl IdleSleepGuard {

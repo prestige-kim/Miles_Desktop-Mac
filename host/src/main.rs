@@ -29,6 +29,7 @@ mod app {
 
     use miles_common::config::Config;
     use miles_common::log;
+    use miles_common::netbird;
     use miles_common::secure::{self, HandshakeError};
 
     use crate::encoder::{EncodeSettings, RcMode};
@@ -41,9 +42,9 @@ mod app {
 # 수정 후 호스트를 다시 시작하면 적용됩니다.
 
 # 접속을 받을 주소:포트
-#   tailscale:47800  Tailscale 주소(100.x.y.z)에서만 받기 (권장. Tailscale 이 켜질 때까지 기다림)
+#   netbird:47800    NetBird 주소(100.x.y.z)에서만 받기 (권장. NetBird 가 연결될 때까지 기다림)
 #   0.0.0.0:47800    모든 네트워크 (같은 공유기의 다른 기기도 접속 시도 가능)
-listen = tailscale:47800
+listen = netbird:47800
 
 # 접속을 허용할 기기 (쉼표로 구분). Tailscale 기기 이름 또는 100.x.y.z 주소
 # 비워 두면 접속 키만 맞으면 어느 기기든 허용. 예: allow = mac-air, 100.64.0.2
@@ -95,26 +96,25 @@ ctrl_as_command = false
         s.local_addr().ok().map(|a| a.ip())
     }
 
-    fn cgnat(ip: &IpAddr) -> bool {
-        matches!(ip, IpAddr::V4(v) if v.octets()[0] == 100 && (v.octets()[1] & 0xC0) == 64)
-    }
-
-    /// `tailscale ip -4` 출력에서 Tailscale 주소(100.64.0.0/10)를 고른다
-    fn parse_tailscale_ip_output(out: &str) -> Option<IpAddr> {
-        out.lines().find_map(|l| l.trim().parse::<IpAddr>().ok()).filter(cgnat)
-    }
-
-    /// Tailscale 이 이 Mac 에 준 IPv4 주소 (100.64.0.0/10). Tailscale 이 꺼져 있으면 None.
-    /// Tailscale CLI(`tailscale ip -4`)가 정답이다. CLI 가 없을 때만 라우팅 표로 추정한다
-    /// (추정은 다른 100.64/10 망, 예를 들어 통신사 CGNAT 에서 틀릴 수 있다).
-    fn tailscale_ip() -> Option<IpAddr> {
-        match sys::tailscale_command() {
-            Some(mut cmd) => {
-                let out = cmd.args(["ip", "-4"]).output().ok().filter(|o| o.status.success())?;
-                parse_tailscale_ip_output(&String::from_utf8_lossy(&out.stdout))
-            }
-            None => route_ip("100.100.100.100:53").filter(cgnat),
+    /// NetBird 상태에서 접속을 받을 주소. 받을 수 없으면 활동 기록에 남길 이유
+    fn netbird_listen_ip(status: Result<netbird::Status, netbird::StatusError>) -> Result<IpAddr, String> {
+        let s = status.map_err(|e| e.to_string())?;
+        if let Some(ip) = s.listen_ip() {
+            return Ok(ip);
         }
+        Err(match s.daemon.as_str() {
+            "NeedsLogin" | "LoginFailed" | "SessionExpired" => {
+                format!("NetBird 로그인이 필요합니다 (상태: {}). 메뉴 막대의 NetBird 에서 로그인하세요", s.daemon)
+            }
+            "Idle" => "NetBird 가 꺼져 있습니다. 메뉴 막대의 NetBird 에서 Connect 를 누르세요".into(),
+            "Connecting" => "NetBird 가 연결 중입니다".into(),
+            _ => "NetBird 주소가 없습니다 (NetBird 가 연결되어 있는지 확인)".into(),
+        })
+    }
+
+    /// NetBird 가 이 Mac 에 준 IPv4 주소 (`netbird status --json`)
+    fn netbird_ip() -> Result<IpAddr, String> {
+        netbird_listen_ip(netbird::status())
     }
 
     /// Miles Desktop 대시보드가 만드는 '꺼짐' 표시 파일.
@@ -206,7 +206,7 @@ ctrl_as_command = false
                 security_notes.push(format!("보안: {} 의 권한을 {old:o} 에서 600 으로 고쳤습니다 (접속 키 보호)", p.display()));
             }
         }
-        // listen = 0.0.0.0 이던 예전 설정은 한 번만 tailscale:<포트> 로 옮긴다 (원본은 .bak)
+        // listen = 0.0.0.0 이던 예전 설정은 한 번만 netbird:<포트> 로 옮긴다 (원본은 .bak)
         security_notes.extend(security::migrate_listen_file(&config_path));
         for n in &security_notes {
             println!("⚠ {n}");
@@ -264,7 +264,7 @@ ctrl_as_command = false
         let mut listen = security::parse_listen(&cfg.string_or("listen", security::DEFAULT_LISTEN));
         if let Some(p) = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u16>().ok()) {
             listen = match listen {
-                Listen::Tailscale(_) => Listen::Tailscale(p),
+                Listen::Netbird(_) => Listen::Netbird(p),
                 Listen::Addr(_) => Listen::Addr(format!("0.0.0.0:{p}")),
             };
         }
@@ -275,7 +275,7 @@ ctrl_as_command = false
         let flag = Arc::new(disabled_flag());
         let gate = Arc::new(security::AllowGate::with_tailscale(security::AllowList::parse(&cfg.string_or("allow", ""))));
         let port = match &listen {
-            Listen::Tailscale(p) => *p,
+            Listen::Netbird(p) => *p,
             Listen::Addr(a) => a.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(miles_common::DEFAULT_PORT),
         };
 
@@ -289,11 +289,13 @@ ctrl_as_command = false
         } else {
             println!(" 접속 키   : (설정 파일 참고)");
         }
-        if let Some(ip) = tailscale_ip() {
-            println!(" Tailscale : {ip}:{port}");
+        match netbird_ip() {
+            Ok(ip) => println!(" NetBird   : {ip}:{port}"),
+            Err(e) if matches!(listen, Listen::Netbird(_)) => println!(" NetBird   : {e}"),
+            Err(_) => {}
         }
         match &listen {
-            Listen::Tailscale(_) => println!(" 수신 범위 : Tailscale 주소에서만"),
+            Listen::Netbird(_) => println!(" 수신 범위 : NetBird 주소에서만"),
             Listen::Addr(_) => {
                 if let Some(ip) = route_ip("8.8.8.8:80") {
                     println!(" LAN       : {ip}:{port}");
@@ -374,7 +376,7 @@ ctrl_as_command = false
         let mut last_check = Instant::now() - Duration::from_secs(1);
         let mut bind_error_logged = false;
         let mut awake: Option<sys::IdleSleepGuard> = None;
-        // Tailscale 모드: 지금 bind 한 주소, 마지막으로 주소를 다시 확인한 시각
+        // NetBird 모드: 지금 bind 한 주소, 마지막으로 주소를 다시 확인한 시각
         let mut bound_ip: Option<IpAddr> = None;
         let mut last_ip_check = Instant::now();
         loop {
@@ -409,13 +411,14 @@ ctrl_as_command = false
                 std::thread::sleep(Duration::from_millis(400));
                 continue;
             }
-            // Tailscale 주소가 바뀌었으면(다시 로그인 등) 새 주소로 다시 연다
-            if let (Listen::Tailscale(_), Some(_)) = (&listen, listener.as_ref()) {
+            // NetBird 주소가 바뀌었으면(다른 계정으로 다시 로그인 등) 새 주소로 다시 연다.
+            // 잠깐 연결이 끊긴 것(주소 없음)으로는 닫지 않는다
+            if let (Listen::Netbird(_), Some(_)) = (&listen, listener.as_ref()) {
                 if last_ip_check.elapsed() >= Duration::from_secs(10) {
                     last_ip_check = Instant::now();
-                    let now_ip = tailscale_ip();
+                    let now_ip = netbird_ip().ok();
                     if now_ip.is_some() && now_ip != bound_ip {
-                        hub.event("on", format!("Tailscale 주소가 바뀌어 다시 엽니다: {:?} → {:?}", bound_ip, now_ip));
+                        hub.event("on", format!("NetBird 주소가 바뀌어 다시 엽니다: {:?} → {:?}", bound_ip, now_ip));
                         listener = None;
                     }
                 }
@@ -423,11 +426,11 @@ ctrl_as_command = false
             let Some(l) = listener.as_ref() else {
                 let addr = match &listen {
                     Listen::Addr(a) => Ok(a.clone()),
-                    Listen::Tailscale(p) => tailscale_ip().map(|ip| format!("{ip}:{p}")).ok_or_else(|| {
-                        std::io::Error::new(ErrorKind::AddrNotAvailable, "Tailscale 주소가 없습니다 (Tailscale 이 켜져 있는지 확인)")
-                    }),
+                    Listen::Netbird(p) => netbird_ip()
+                        .map(|ip| format!("{ip}:{p}"))
+                        .map_err(|e| std::io::Error::new(ErrorKind::AddrNotAvailable, e)),
                 };
-                let shown = addr.as_ref().cloned().unwrap_or_else(|_| format!("tailscale:{port}"));
+                let shown = addr.as_ref().cloned().unwrap_or_else(|_| format!("netbird:{port}"));
                 match addr.and_then(|a| TcpListener::bind(&a)).and_then(|l| l.set_nonblocking(true).map(|_| l)) {
                     Ok(l) => {
                         bound_ip = l.local_addr().ok().map(|a| a.ip());
@@ -537,19 +540,21 @@ ctrl_as_command = false
     mod tests {
         use super::*;
 
+        fn status(daemon: &str, ip: &str) -> netbird::Status {
+            netbird::Status { daemon: daemon.into(), ip: ip.parse().ok(), ..Default::default() }
+        }
+
         #[test]
-        fn tailscale_ip_output() {
-            assert_eq!(parse_tailscale_ip_output("100.101.102.103
-"), Some("100.101.102.103".parse().unwrap()));
-            assert_eq!(parse_tailscale_ip_output("
-100.64.0.9
-"), Some("100.64.0.9".parse().unwrap()));
-            // 100.64/10 밖이거나 빈 출력이면 None
-            assert_eq!(parse_tailscale_ip_output("192.168.0.2
-"), None);
-            assert_eq!(parse_tailscale_ip_output("100.128.0.1
-"), None);
-            assert_eq!(parse_tailscale_ip_output(""), None);
+        fn netbird_listen_address_or_reason() {
+            assert_eq!(netbird_listen_ip(Ok(status("Connected", "100.92.10.1"))), Ok("100.92.10.1".parse().unwrap()));
+            // 꺼져 있거나 로그인 전이면 주소가 남아 있어도 열지 않고, 이유를 알려 준다
+            let why = |d: &str| netbird_listen_ip(Ok(status(d, "100.92.10.1"))).unwrap_err();
+            assert!(why("NeedsLogin").contains("로그인이 필요"), "{}", why("NeedsLogin"));
+            assert!(why("SessionExpired").contains("로그인이 필요"));
+            assert!(why("Idle").contains("꺼져"));
+            assert!(why("Connecting").contains("연결 중"));
+            assert!(netbird_listen_ip(Ok(status("Connected", ""))).unwrap_err().contains("주소가 없"));
+            assert!(netbird_listen_ip(Err(netbird::StatusError::Missing)).unwrap_err().contains("설치"));
         }
     }
 }
