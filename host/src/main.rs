@@ -87,6 +87,43 @@ ctrl_as_command = false
         s.local_addr().ok().map(|a| a.ip())
     }
 
+    /// Tailscale 이 이 Mac 에 준 IPv4 주소 (100.64.0.0/10). Tailscale 이 꺼져 있으면 None.
+    /// Tailscale 의 MagicDNS 주소로 가는 경로의 출발 주소를 보고, 안 되면 `tailscale ip -4` 를 쓴다.
+    fn tailscale_ip() -> Option<IpAddr> {
+        fn cgnat(ip: &IpAddr) -> bool {
+            matches!(ip, IpAddr::V4(v) if v.octets()[0] == 100 && (v.octets()[1] & 0xC0) == 64)
+        }
+        if let Some(ip) = route_ip("100.100.100.100:53").filter(cgnat) {
+            return Some(ip);
+        }
+        let out = sys::tailscale_command()?.args(["ip", "-4"]).output().ok()?;
+        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.trim().parse::<IpAddr>().ok()).filter(cgnat)
+    }
+
+    /// 설정의 listen 값
+    #[derive(Debug, PartialEq)]
+    enum Listen {
+        /// Tailscale 주소에서만 (주소는 bind 할 때마다 다시 찾는다)
+        Tailscale(u16),
+        /// 그대로 bind 할 주소
+        Addr(String),
+    }
+
+    fn parse_listen(s: &str) -> Listen {
+        let s = s.trim();
+        let (head, port) = match s.rsplit_once(':') {
+            Some((h, p)) if p.parse::<u16>().is_ok() => (h, p.parse().unwrap()),
+            _ => (s, miles_common::DEFAULT_PORT),
+        };
+        if head.eq_ignore_ascii_case("tailscale") {
+            Listen::Tailscale(port)
+        } else if s.eq_ignore_ascii_case("tailscale") {
+            Listen::Tailscale(miles_common::DEFAULT_PORT)
+        } else {
+            Listen::Addr(s.to_string())
+        }
+    }
+
     fn write_key(path: &Path, key: &str) -> std::io::Result<()> {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let mut out = String::new();
@@ -263,22 +300,22 @@ ctrl_as_command = false
 
         // always(기본): 공유가 켜져 있는 동안 잠자기 방지 / session: 접속 중에만
         let keep_awake_always = !cfg.string_or("keep_awake", "always").eq_ignore_ascii_case("session");
-        let mut listen = cfg.string_or("listen", "0.0.0.0:47800");
-        if let Some(i) = args.iter().position(|a| a == "--port") {
-            if let Some(p) = args.get(i + 1) {
-                listen = format!("0.0.0.0:{p}");
-            }
+        let mut listen = parse_listen(&cfg.string_or("listen", "0.0.0.0:47800"));
+        if let Some(p) = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u16>().ok()) {
+            listen = match listen {
+                Listen::Tailscale(_) => Listen::Tailscale(p),
+                Listen::Addr(_) => Listen::Addr(format!("0.0.0.0:{p}")),
+            };
         }
         if state_dir_override().is_none() && sys::already_running() {
             eprintln!("Miles Desktop 호스트가 이미 실행 중입니다. (켜기/끄기는 Miles Desktop 대시보드에서)");
             std::process::exit(1);
         }
         let flag = Arc::new(disabled_flag());
-        let port = listen
-            .rsplit(':')
-            .next()
-            .and_then(|p| p.parse::<u16>().ok())
-            .unwrap_or(miles_common::DEFAULT_PORT);
+        let port = match &listen {
+            Listen::Tailscale(p) => *p,
+            Listen::Addr(a) => a.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(miles_common::DEFAULT_PORT),
+        };
 
         println!("──────────────────────────────────────────────");
         println!(" Miles Desktop 호스트 {}  ·  포트 {port}", env!("CARGO_PKG_VERSION"));
@@ -293,8 +330,13 @@ ctrl_as_command = false
         if let Some(ip) = route_ip("100.100.100.100:53").filter(|ip| ip.to_string().starts_with("100.")) {
             println!(" Tailscale : {ip}:{port}");
         }
-        if let Some(ip) = route_ip("8.8.8.8:80") {
-            println!(" LAN       : {ip}:{port}");
+        match &listen {
+            Listen::Tailscale(_) => println!(" 수신 범위 : Tailscale 주소에서만"),
+            Listen::Addr(_) => {
+                if let Some(ip) = route_ip("8.8.8.8:80") {
+                    println!(" LAN       : {ip}:{port}");
+                }
+            }
         }
         let warnings = sys::permission_warnings();
         if !warnings.is_empty() {
@@ -333,6 +375,9 @@ ctrl_as_command = false
         let mut last_check = Instant::now() - Duration::from_secs(1);
         let mut bind_error_logged = false;
         let mut awake: Option<sys::IdleSleepGuard> = None;
+        // Tailscale 모드: 지금 bind 한 주소, 마지막으로 주소를 다시 확인한 시각
+        let mut bound_ip: Option<IpAddr> = None;
+        let mut last_ip_check = Instant::now();
         loop {
             if last_check.elapsed() >= Duration::from_millis(400) {
                 last_check = Instant::now();
@@ -364,9 +409,29 @@ ctrl_as_command = false
                 std::thread::sleep(Duration::from_millis(400));
                 continue;
             }
+            // Tailscale 주소가 바뀌었으면(다시 로그인 등) 새 주소로 다시 연다
+            if let (Listen::Tailscale(_), Some(_)) = (&listen, listener.as_ref()) {
+                if last_ip_check.elapsed() >= Duration::from_secs(10) {
+                    last_ip_check = Instant::now();
+                    let now_ip = tailscale_ip();
+                    if now_ip.is_some() && now_ip != bound_ip {
+                        hub.event("on", format!("Tailscale 주소가 바뀌어 다시 엽니다: {:?} → {:?}", bound_ip, now_ip));
+                        listener = None;
+                    }
+                }
+            }
             let Some(l) = listener.as_ref() else {
-                match TcpListener::bind(&listen).and_then(|l| l.set_nonblocking(true).map(|_| l)) {
+                let addr = match &listen {
+                    Listen::Addr(a) => Ok(a.clone()),
+                    Listen::Tailscale(p) => tailscale_ip().map(|ip| format!("{ip}:{p}")).ok_or_else(|| {
+                        std::io::Error::new(ErrorKind::AddrNotAvailable, "Tailscale 주소가 없습니다 (Tailscale 이 켜져 있는지 확인)")
+                    }),
+                };
+                let shown = addr.as_ref().cloned().unwrap_or_else(|_| format!("tailscale:{port}"));
+                match addr.and_then(|a| TcpListener::bind(&a)).and_then(|l| l.set_nonblocking(true).map(|_| l)) {
                     Ok(l) => {
+                        bound_ip = l.local_addr().ok().map(|a| a.ip());
+                        last_ip_check = Instant::now();
                         listener = Some(l);
                         bind_error_logged = false;
                         hub.set_note("");
@@ -375,7 +440,7 @@ ctrl_as_command = false
                     Err(e) => {
                         if !bind_error_logged {
                             hub.set_note(&format!("포트 {port} 를 열 수 없습니다: {e}"));
-                            hub.event("error", format!("{listen} 에서 대기할 수 없습니다: {e} (2초마다 다시 시도)"));
+                            hub.event("error", format!("{shown} 에서 대기할 수 없습니다: {e} (2초마다 다시 시도)"));
                             bind_error_logged = true;
                         }
                         std::thread::sleep(Duration::from_secs(2));
@@ -433,6 +498,21 @@ ctrl_as_command = false
                     Err(e) => log!("핸드셰이크 실패: {peer}: {e}"),
                 }
             });
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn listen_values() {
+            assert_eq!(parse_listen("tailscale:47800"), Listen::Tailscale(47800));
+            assert_eq!(parse_listen("Tailscale:5000"), Listen::Tailscale(5000));
+            assert_eq!(parse_listen("tailscale"), Listen::Tailscale(miles_common::DEFAULT_PORT));
+            assert_eq!(parse_listen("0.0.0.0:47800"), Listen::Addr("0.0.0.0:47800".into()));
+            assert_eq!(parse_listen("100.64.1.2:47800"), Listen::Addr("100.64.1.2:47800".into()));
+            assert_eq!(parse_listen("[::]:47800"), Listen::Addr("[::]:47800".into()));
         }
     }
 }
