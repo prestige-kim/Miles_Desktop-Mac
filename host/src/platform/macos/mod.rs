@@ -9,6 +9,7 @@ pub mod clipboard;
 mod encoder;
 mod ffi;
 pub mod input;
+pub mod notify;
 pub mod sys;
 
 pub use encoder::H264;

@@ -42,6 +42,8 @@ pub struct HostSettings {
     pub clipboard: bool,
     pub max_inflight: usize,
     pub host_name: String,
+    /// 원격 세션이 시작·끝날 때 알림, 세션 중 메뉴 막대 표시
+    pub notify_sessions: bool,
 }
 
 /// 세션 스레드들이 공유하는 상태.
@@ -255,6 +257,22 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub, key
         return;
     }
     hub.event("connect", format!("연결됨: {} — 제어 시작 · 키: {}", peer.ip(), sh.key_name));
+    // 이 Mac 앞에 있는 사람이 알 수 있게: 알림 + 세션 동안 메뉴 막대 표시
+    let who = crate::hub::device_name(peer.ip());
+    let indicator = match (settings.notify_sessions, hub.live_file()) {
+        (true, Some(live)) => {
+            crate::platform::notify::notify(
+                "Miles Desktop · 원격 제어 시작",
+                &format!("{who} ({}) 에서 이 Mac 을 제어하고 있습니다 · 키: {}", peer.ip(), sh.key_name),
+            );
+            Some(crate::platform::notify::SessionIndicator::start(
+                &format!("● 원격 제어 중 · {who}"),
+                &format!("{who} ({}) 에서 이 Mac 을 원격 제어하고 있습니다", peer.ip()),
+                &live,
+            ))
+        }
+        _ => None,
+    };
 
     let writer_thread = {
         let sh = sh.clone();
@@ -327,6 +345,14 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub, key
         let _ = h.join();
     }
     hub.release(&sh);
+    drop(indicator);
+    if settings.notify_sessions {
+        let mins = now_ms().saturating_sub(sh.since_ms) / 60_000;
+        crate::platform::notify::notify(
+            "Miles Desktop · 원격 제어 끝",
+            &format!("{who} 의 원격 제어가 끝났습니다 ({mins}분) · {end_reason}"),
+        );
+    }
     let rtt = *sh.rtt_ms.lock().unwrap();
     hub.event(
         "disconnect",

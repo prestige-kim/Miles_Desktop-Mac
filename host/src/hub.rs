@@ -64,6 +64,11 @@ impl Hub {
         }
     }
 
+    /// 세션 진행 중 표시 파일 (상태 폴더/host-live)
+    pub fn live_file(&self) -> Option<PathBuf> {
+        self.state_dir.get().map(|d| presence::host_live_path(d))
+    }
+
     pub fn set_state_dir(&self, dir: PathBuf) {
         let _ = self.state_dir.set(dir);
     }

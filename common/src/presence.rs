@@ -47,7 +47,8 @@ fn touch(p: &Path) {
 
 // ── 호스트 쪽 ──────────────────────────────────────
 
-fn host_live_path(dir: &Path) -> PathBuf {
+/// 호스트 세션 진행 중 표시 파일 (메뉴 막대 표시가 이 파일로 세션이 살아 있는지 본다)
+pub fn host_live_path(dir: &Path) -> PathBuf {
     dir.join("host-live")
 }
 

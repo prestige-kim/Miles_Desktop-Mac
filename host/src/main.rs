@@ -49,6 +49,9 @@ listen = tailscale:47800
 # 비워 두면 접속 키만 맞으면 어느 기기든 허용. 예: allow = mac-air, 100.64.0.2
 allow =
 
+# 원격 세션이 시작·끝날 때 이 Mac 에 알림을 띄우고, 세션 동안 메뉴 막대에 '원격 제어 중' 표시
+notify_sessions = true
+
 # 잠자기 방지
 #   always   공유가 켜져 있는 동안 Mac 이 잠들지 않게 한다 (화면은 꺼질 수 있음). 상시 켜 둔 Mac 용
 #   session  누가 접속해 있는 동안만 (원래 동작)
@@ -239,6 +242,7 @@ ctrl_as_command = false
             clipboard: cfg.bool_or("clipboard", true),
             max_inflight: cfg.u32_or("max_inflight", 3).clamp(1, 16) as usize,
             host_name: sys::host_name(),
+            notify_sessions: cfg.bool_or("notify_sessions", true),
         };
 
         let key = match cfg.str("key") {
