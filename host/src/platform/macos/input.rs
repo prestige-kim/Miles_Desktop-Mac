@@ -6,6 +6,7 @@
 //! - 눌린 수정 키 상태를 추적해 모든 이벤트에 플래그를 붙인다
 //! - 버튼을 누른 채 움직이면 Dragged 이벤트, 연속 클릭은 click state(더블클릭) 를 맞춘다
 //! - 한/영 → Control+Space (이전 입력 소스), 한자 → Option+Return
+//! - 입력 소스 맞추기(VK_IME_ON/OFF) → 클라이언트 Mac 과 같은 쪽(한글/ABC)을 직접 고름
 
 use std::collections::HashSet;
 use std::ptr::null_mut;
@@ -451,6 +452,13 @@ impl Injector {
         match vk {
             // 한/영 → Control+Space (시스템 설정 → 키보드 → 단축키 → 입력 소스 의 '이전 입력 소스 선택')
             0x15 if down => self.tap(VK_CONTROL, VK_SPACE),
+            // 클라이언트 Mac 의 입력 소스가 바뀜 → 이 Mac 도 같은 쪽(한글/ABC)으로
+            miles_common::input_source::VK_IME_ON if down => {
+                miles_common::input_source::select(false);
+            }
+            miles_common::input_source::VK_IME_OFF if down => {
+                miles_common::input_source::select(true);
+            }
             // 한자 → Option+Return (macOS 한국어 입력기의 한자 변환)
             0x19 if down => self.tap(VK_OPTION, VK_RETURN),
             0xAD => self.post_media(Media::Mute, down),

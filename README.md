@@ -108,6 +108,8 @@ MacBook Air 설치부터 기기별 키로 첫 연결까지는 [docs/MACBOOK-AIR.
 
 텍스트 클립보드는 양쪽으로 오갑니다. 다만 1Password, Bitwarden 같은 비밀번호 관리자가 숨김 항목(`org.nspasteboard.ConcealedType`)으로 복사한 내용은 원격 Mac으로 보내지 않습니다.
 
+한/영 전환: 내 Mac에서 평소처럼(Caps Lock 등) 입력 소스를 바꾸면 원격 Mac도 같은 쪽(한국어/ABC)으로 바뀝니다. 클라이언트는 키를 누를 때와 0.3초마다 입력 소스를 확인합니다. 원격만 바꾸려면 오른쪽 ⌘를 누릅니다(원격에 Control+Space를 보냄). 따라가게 하지 않으려면 클라이언트 설정에서 `sync_input_source = false`로 둡니다.
+
 ⌘+C, ⌘+클릭, ⌘Q 같은 키는 원격 Mac으로 갑니다. ⌘+Tab, ⌘+Space는 내 Mac이 먼저 가져가니, 원격 화면은 전체 화면으로 쓰는 게 편합니다.
 
 ## 누가 제어하고 있는지 알기

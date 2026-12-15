@@ -6,9 +6,11 @@
 //! - [`presence`]: 호스트/클라이언트를 동시에 하지 않도록 서로 알리는 표시 파일
 //! - [`keyring`]: 기기별 접속 키 파일
 //! - [`private_file`]: 접속 키가 든 파일을 0600 으로 쓰기
+//! - [`input_source`]: macOS 입력 소스(한국어/ABC) 읽기·고르기
 //! - [`netbird`]: NetBird CLI 찾기와 `netbird status --json` 해석
 
 pub mod config;
+pub mod input_source;
 pub mod keyring;
 pub mod netbird;
 pub mod presence;

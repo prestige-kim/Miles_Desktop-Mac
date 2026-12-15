@@ -24,6 +24,8 @@ pub struct ClientOptions {
     pub keys: KeyOptions,
     pub scroll_speed: f64,
     pub clipboard: bool,
+    /// 내 Mac 의 입력 소스(한국어/ABC)를 원격 Mac 도 따라가게 한다 (Caps Lock 한/영 전환용)
+    pub sync_input_source: bool,
     pub view_only: bool,
     #[allow(dead_code)]
     pub soft: bool,
@@ -90,6 +92,8 @@ pub struct App {
     clip_last_text: Option<String>,
     #[allow(dead_code)]
     caps: Option<bool>,
+    /// 원격에 마지막으로 알린 내 입력 소스가 ASCII(ABC)인지
+    ascii: Option<bool>,
     next_poll: Instant,
     #[cfg(target_os = "macos")]
     _activity: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
@@ -129,6 +133,7 @@ impl App {
             clip_change: -1,
             clip_last_text: None,
             caps: None,
+            ascii: None,
             next_poll: Instant::now(),
             #[cfg(target_os = "macos")]
             _activity: None,
@@ -299,14 +304,27 @@ impl App {
         }
     }
 
-    /// 원격 Caps Lock 을 내 컴퓨터 상태와 맞춘다.
-    /// 맥: winit 이 Caps Lock 을 키 이벤트로 주지 않으므로 키를 누를 때마다 확인.
+    /// 원격 Caps Lock 과 입력 소스를 내 컴퓨터 상태와 맞춘다.
+    /// 맥: winit 이 Caps Lock 을 키 이벤트로 주지 않으므로 키를 누를 때마다, 그리고 0.3초마다 확인.
+    /// 한국어 사용자는 Caps Lock 으로 한/영을 바꾸므로, 내 입력 소스가 바뀌면 원격도 같은 쪽으로 고르게 한다
+    /// (키보다 먼저 보내서 그 키부터 바뀐 입력 소스로 들어간다).
     fn sync_caps_lock(&mut self) {
         #[cfg(target_os = "macos")]
         let on = crate::mac::sys::caps_lock_on();
         if self.caps != Some(on) && self.connected {
             self.caps = Some(on);
             self.send_input(ClientMsg::CapsLock { on });
+        }
+        #[cfg(target_os = "macos")]
+        if self.opts.sync_input_source && self.connected {
+            if let Some(ascii) = miles_common::input_source::current_is_ascii() {
+                if self.ascii != Some(ascii) {
+                    self.ascii = Some(ascii);
+                    let vk = miles_common::input_source::vk_for(ascii);
+                    self.send_input(ClientMsg::VirtualKey { vk, down: true });
+                    self.send_input(ClientMsg::VirtualKey { vk, down: false });
+                }
+            }
         }
     }
 
@@ -494,6 +512,7 @@ impl ApplicationHandler<NetEvent> for App {
                     self.mods = ModifiersState::empty();
                     {
                         self.caps = None;
+                        self.ascii = None;
                         self.sync_caps_lock();
                         self.poll_clipboard();
                     }
@@ -575,6 +594,7 @@ impl ApplicationHandler<NetEvent> for App {
                     // 연결 직후 클립보드/Caps Lock 상태를 한 번 맞춤
                     self.clip_change = -1;
                     self.caps = None;
+                    self.ascii = None;
                     if self.focused {
                         self.sync_caps_lock();
                         self.poll_clipboard();

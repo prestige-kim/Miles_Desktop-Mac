@@ -47,6 +47,9 @@ command_key = win
 # 오른쪽 ⌘ 를 한/영 전환 키로 사용
 right_command_hangul = true
 
+# 이 Mac 의 입력 소스(한국어/ABC)를 원격 Mac 도 따라가게 함 (Caps Lock 으로 한/영 전환)
+sync_input_source = true
+
 # 오른쪽 ⌥ 를 한자 키로 사용 (false 면 오른쪽 Alt)
 right_option_hanja = false
 
@@ -189,6 +192,7 @@ fn main() {
         },
         scroll_speed: cfg.f64_or("scroll_speed", 1.0).clamp(0.05, 20.0),
         clipboard: cfg.bool_or("clipboard", true),
+        sync_input_source: cfg.bool_or("sync_input_source", true),
         view_only: args.iter().any(|a| a == "--view-only"),
         soft: args.iter().any(|a| a == "--soft"),
         fullscreen: args.iter().any(|a| a == "--fullscreen") || cfg.bool_or("fullscreen", false),
