@@ -568,6 +568,8 @@ impl ApplicationHandler<NetEvent> for App {
                 if ix != 0 || iy != 0 {
                     self.scroll_acc.0 -= ix as f64;
                     self.scroll_acc.1 -= iy as f64;
+                    // ⌘ 를 누른 채 스크롤(확대 등)하면 보류 중인 ⌘ 를 먼저 누른다 (키·클릭과 같게)
+                    self.flush_pending_win();
                     // winit: +x = 내용이 오른쪽으로(왼쪽 스크롤) / Windows HWHEEL: +는 오른쪽 스크롤
                     self.send_input(ClientMsg::Wheel { dx: -ix, dy: iy });
                 }
