@@ -72,7 +72,7 @@ Mac 한 대를 항상 켜 두고, 다른 Mac에서 그 화면을 원격으로 �
 | `clipboard` | `true` | 클립보드 동기화 |
 | `ctrl_as_command` | `false` | 상대의 Ctrl을 ⌘로 바꿔 받기 (Mac끼리는 `false`) |
 
-0.5.2 원본에서 넘어왔다면 설정 파일이 이미 있어서 `listen`이 예전 값(`0.0.0.0:47800`)으로 남아 있습니다. `listen = tailscale:47800`으로 직접 바꿔 주세요. `keep_awake`는 줄이 없어도 `always`로 동작합니다.
+예전 설정 파일에 `listen = 0.0.0.0:포트`가 있으면, 호스트가 시작할 때 한 번만 `listen = tailscale:포트`로 바꾸고 원본을 `Miles_Desktop_Host.conf.bak`으로 남깁니다. 대시보드 활동 기록에도 경고가 남습니다. 그 뒤에 일부러 다시 `0.0.0.0`으로 바꾸면 경고만 하고 그대로 둡니다. `listen`이나 `keep_awake` 줄이 없으면 각각 `tailscale:47800`, `always`로 동작합니다.
 바꾼 설정은 호스트를 재시작하면 적용됩니다 (위의 `launchctl kickstart` 명령).
 
 **클라이언트: `~/.config/miles_desktop/client.conf`** (없어도 됨): `scroll_speed`, `clipboard`, `fullscreen` 등.

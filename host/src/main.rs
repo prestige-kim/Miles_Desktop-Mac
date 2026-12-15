@@ -10,6 +10,7 @@ mod convert;
 mod cursor;
 mod encoder;
 mod hub;
+mod security;
 mod platform;
 mod session;
 mod types;
@@ -34,6 +35,7 @@ mod app {
     use crate::encoder::{EncodeSettings, RcMode};
     use crate::hub::{self, Hub};
     use crate::platform::sys;
+    use crate::security::{self, Listen};
     use crate::session::{self, Downscale, HostSettings};
 
     const DEFAULT_CONFIG: &str = r#"# Miles Desktop 호스트 설정
@@ -87,40 +89,25 @@ ctrl_as_command = false
         s.local_addr().ok().map(|a| a.ip())
     }
 
+    fn cgnat(ip: &IpAddr) -> bool {
+        matches!(ip, IpAddr::V4(v) if v.octets()[0] == 100 && (v.octets()[1] & 0xC0) == 64)
+    }
+
+    /// `tailscale ip -4` 출력에서 Tailscale 주소(100.64.0.0/10)를 고른다
+    fn parse_tailscale_ip_output(out: &str) -> Option<IpAddr> {
+        out.lines().find_map(|l| l.trim().parse::<IpAddr>().ok()).filter(cgnat)
+    }
+
     /// Tailscale 이 이 Mac 에 준 IPv4 주소 (100.64.0.0/10). Tailscale 이 꺼져 있으면 None.
-    /// Tailscale 의 MagicDNS 주소로 가는 경로의 출발 주소를 보고, 안 되면 `tailscale ip -4` 를 쓴다.
+    /// Tailscale CLI(`tailscale ip -4`)가 정답이다. CLI 가 없을 때만 라우팅 표로 추정한다
+    /// (추정은 다른 100.64/10 망, 예를 들어 통신사 CGNAT 에서 틀릴 수 있다).
     fn tailscale_ip() -> Option<IpAddr> {
-        fn cgnat(ip: &IpAddr) -> bool {
-            matches!(ip, IpAddr::V4(v) if v.octets()[0] == 100 && (v.octets()[1] & 0xC0) == 64)
-        }
-        if let Some(ip) = route_ip("100.100.100.100:53").filter(cgnat) {
-            return Some(ip);
-        }
-        let out = sys::tailscale_command()?.args(["ip", "-4"]).output().ok()?;
-        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.trim().parse::<IpAddr>().ok()).filter(cgnat)
-    }
-
-    /// 설정의 listen 값
-    #[derive(Debug, PartialEq)]
-    enum Listen {
-        /// Tailscale 주소에서만 (주소는 bind 할 때마다 다시 찾는다)
-        Tailscale(u16),
-        /// 그대로 bind 할 주소
-        Addr(String),
-    }
-
-    fn parse_listen(s: &str) -> Listen {
-        let s = s.trim();
-        let (head, port) = match s.rsplit_once(':') {
-            Some((h, p)) if p.parse::<u16>().is_ok() => (h, p.parse().unwrap()),
-            _ => (s, miles_common::DEFAULT_PORT),
-        };
-        if head.eq_ignore_ascii_case("tailscale") {
-            Listen::Tailscale(port)
-        } else if s.eq_ignore_ascii_case("tailscale") {
-            Listen::Tailscale(miles_common::DEFAULT_PORT)
-        } else {
-            Listen::Addr(s.to_string())
+        match sys::tailscale_command() {
+            Some(mut cmd) => {
+                let out = cmd.args(["ip", "-4"]).output().ok().filter(|o| o.status.success())?;
+                parse_tailscale_ip_output(&String::from_utf8_lossy(&out.stdout))
+            }
+            None => route_ip("100.100.100.100:53").filter(cgnat),
         }
     }
 
@@ -254,6 +241,12 @@ ctrl_as_command = false
             return;
         }
 
+        // listen = 0.0.0.0 이던 예전 설정은 한 번만 tailscale:<포트> 로 옮긴다 (원본은 .bak)
+        let security_notes = security::migrate_listen_file(&config_path);
+        for n in &security_notes {
+            println!("⚠ {n}");
+        }
+
         let cfg = match Config::load(&config_path) {
             Ok(c) => c,
             Err(e) => {
@@ -300,7 +293,7 @@ ctrl_as_command = false
 
         // always(기본): 공유가 켜져 있는 동안 잠자기 방지 / session: 접속 중에만
         let keep_awake_always = !cfg.string_or("keep_awake", "always").eq_ignore_ascii_case("session");
-        let mut listen = parse_listen(&cfg.string_or("listen", "0.0.0.0:47800"));
+        let mut listen = security::parse_listen(&cfg.string_or("listen", security::DEFAULT_LISTEN));
         if let Some(p) = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u16>().ok()) {
             listen = match listen {
                 Listen::Tailscale(_) => Listen::Tailscale(p),
@@ -327,7 +320,7 @@ ctrl_as_command = false
         } else {
             println!(" 접속 키   : (설정 파일 참고)");
         }
-        if let Some(ip) = route_ip("100.100.100.100:53").filter(|ip| ip.to_string().starts_with("100.")) {
+        if let Some(ip) = tailscale_ip() {
             println!(" Tailscale : {ip}:{port}");
         }
         match &listen {
@@ -365,6 +358,9 @@ ctrl_as_command = false
         #[cfg(target_os = "macos")]
         for w in warnings.iter().filter(|w| !w.starts_with(' ')) {
             hub.event("error", w.clone());
+        }
+        for n in security_notes {
+            hub.event("error", n);
         }
         let limiter = Arc::new(Mutex::new(Limiter { map: HashMap::new() }));
 
@@ -506,13 +502,18 @@ ctrl_as_command = false
         use super::*;
 
         #[test]
-        fn listen_values() {
-            assert_eq!(parse_listen("tailscale:47800"), Listen::Tailscale(47800));
-            assert_eq!(parse_listen("Tailscale:5000"), Listen::Tailscale(5000));
-            assert_eq!(parse_listen("tailscale"), Listen::Tailscale(miles_common::DEFAULT_PORT));
-            assert_eq!(parse_listen("0.0.0.0:47800"), Listen::Addr("0.0.0.0:47800".into()));
-            assert_eq!(parse_listen("100.64.1.2:47800"), Listen::Addr("100.64.1.2:47800".into()));
-            assert_eq!(parse_listen("[::]:47800"), Listen::Addr("[::]:47800".into()));
+        fn tailscale_ip_output() {
+            assert_eq!(parse_tailscale_ip_output("100.101.102.103
+"), Some("100.101.102.103".parse().unwrap()));
+            assert_eq!(parse_tailscale_ip_output("
+100.64.0.9
+"), Some("100.64.0.9".parse().unwrap()));
+            // 100.64/10 밖이거나 빈 출력이면 None
+            assert_eq!(parse_tailscale_ip_output("192.168.0.2
+"), None);
+            assert_eq!(parse_tailscale_ip_output("100.128.0.1
+"), None);
+            assert_eq!(parse_tailscale_ip_output(""), None);
         }
     }
 }
