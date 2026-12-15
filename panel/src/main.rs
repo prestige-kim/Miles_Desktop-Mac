@@ -2,7 +2,7 @@
 //!
 //! 한 프로그램에서 두 가지를 한다.
 //! - 이 기기 공유하기(호스트): Miles_Desktop_Host 를 켜고 끄고, 지금 어떤 기기가 제어 중인지 보여준다.
-//!   호스트가 1초마다 쓰는 상태 파일(host-status.json)과 '꺼짐' 표시 파일(host-disabled)로 주고받는다.
+//!   호스트가 쓰는 상태 파일(host-status.json: 바뀌면 바로, 아니면 10초마다)과 '꺼짐' 표시 파일(host-disabled)로 주고받는다.
 //! - 다른 기기에 연결하기(클라이언트): Tailscale 기기 목록에서 골라 연결 창(Miles_Desktop_Client)을 연다.
 //!   접속 키는 기기별로 저장할 수 있다(상태 폴더의 devices.json, 나만 읽을 수 있는 위치).
 //!
@@ -157,8 +157,8 @@ fn host_status(paths: &Paths) -> (Value, bool) {
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .unwrap_or(Value::Null);
-    // 호스트는 1초마다 기록한다: 4초 넘게 갱신이 없으면 실행 중이 아님
-    let fresh = v["updated"].as_u64().is_some_and(|t| now_ms().saturating_sub(t) < 4000);
+    // 호스트는 내용이 그대로면 10초마다 기록한다: 15초 넘게 갱신이 없으면 실행 중이 아님
+    let fresh = v["updated"].as_u64().is_some_and(|t| now_ms().saturating_sub(t) < 15_000);
     (if fresh { v } else { Value::Null }, fresh)
 }
 

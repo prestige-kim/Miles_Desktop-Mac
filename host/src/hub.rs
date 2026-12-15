@@ -7,8 +7,8 @@
 //! - 같은 기기(같은 주소)에서 다시 접속했는데 이전 연결이 응답하지 않으면(네트워크 끊김 후 재접속)
 //!   이전 연결을 대신한다. 이전 연결이 살아 있으면(같은 기기에서 창을 두 개 연 경우) 새 연결도 대기한다.
 //!
-//! 상태 파일(상태 폴더의 host-status.json, Windows: %LOCALAPPDATA%\Miles_Desktop)은 1초마다 갱신되며
-//! Miles Desktop 대시보드가 읽는다.
+//! 상태 파일(상태 폴더의 host-status.json)은 내용이 바뀌면 1초 안에, 바뀌지 않으면 HEARTBEAT 마다 다시 쓰며
+//! Miles Desktop 대시보드가 읽는다 (상시 켜 둔 Mac 에서 매초 디스크에 쓰지 않도록).
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -23,6 +23,9 @@ use crate::session::Shared;
 
 /// 이전 연결을 '응답 없음'으로 보는 기준. 정상 연결은 2초마다 핑을 보낸다
 const STALE_MS: u64 = 3000;
+
+/// 상태 파일 내용이 그대로일 때 다시 쓰는 간격 (대시보드는 15초 넘게 갱신이 없으면 꺼진 것으로 본다)
+const HEARTBEAT: Duration = Duration::from_secs(10);
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -192,6 +195,9 @@ pub fn spawn_status_writer(hub: Arc<Hub>, path: PathBuf, port: u16, host_name: S
             // (세션 포인터, 프레임 수, 바이트 수, 시각) — 초당 프레임/대역폭 계산용
             let mut prev: Option<(usize, u64, u64, Instant)> = None;
             let mut tick = 0u32;
+            // 마지막으로 쓴 내용(updated 제외)과 시각
+            let mut last_body = String::new();
+            let mut last_write = Instant::now() - HEARTBEAT;
             loop {
                 tick = tick.wrapping_add(1);
                 // macOS: 로그 크기 관리 (10분마다)
@@ -255,18 +261,25 @@ pub fn spawn_status_writer(hub: Arc<Hub>, path: PathBuf, port: u16, host_name: S
                 } else {
                     "on"
                 };
-                let json = format!(
-                    "{{\"version\":\"{}\",\"pid\":{pid},\"started\":{started},\"updated\":{},\"state\":\"{state}\",\
-                     \"note\":\"{}\",\"port\":{port},\"host\":\"{}\",\"active\":{active_json},\"clientBusy\":{client_busy},\"waiting\":[{}],\"events\":[{}]}}",
-                    env!("CARGO_PKG_VERSION"),
-                    now_ms(),
+                let body = format!(
+                    "\"state\":\"{state}\",\"note\":\"{}\",\"port\":{port},\"host\":\"{}\",\"active\":{active_json},\
+                     \"clientBusy\":{client_busy},\"waiting\":[{}],\"events\":[{}]",
                     esc(&note),
                     esc(&host_name),
                     waiting.join(","),
                     events.join(",")
                 );
-                if std::fs::write(&tmp, json).is_ok() {
-                    let _ = std::fs::rename(&tmp, &path);
+                // 바뀐 게 없으면 HEARTBEAT 마다만 쓴다 (접속 중에는 fps 등이 바뀌므로 매초 기록)
+                if body != last_body || last_write.elapsed() >= HEARTBEAT {
+                    let json = format!(
+                        "{{\"version\":\"{}\",\"pid\":{pid},\"started\":{started},\"updated\":{},{body}}}",
+                        env!("CARGO_PKG_VERSION"),
+                        now_ms(),
+                    );
+                    if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+                        last_body = body;
+                        last_write = Instant::now();
+                    }
                 }
                 std::thread::sleep(Duration::from_secs(1));
             }
@@ -351,6 +364,33 @@ mod tests {
         hub.leave_waiting(b.peer);
         hub.release(&mac);
         assert!(granted(hub.claim(&c)));
+    }
+
+    #[test]
+    fn status_file_written_on_change_not_every_second() {
+        let dir = std::env::temp_dir().join(format!("miles-status-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("host-status.json");
+        let hub = Arc::new(Hub::default());
+        spawn_status_writer(hub.clone(), path.clone(), 47800, "테스트 \"Mac\"".into());
+
+        let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+        std::thread::sleep(Duration::from_millis(1500));
+        let first = read();
+        assert_eq!(first["state"], "on");
+        assert_eq!(first["host"], "테스트 \"Mac\"");
+
+        // 바뀐 게 없으면 다시 쓰지 않는다
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(read()["updated"], first["updated"]);
+
+        // 새 활동이 생기면 1초 남짓 안에 반영된다
+        hub.event("on", "새 활동".into());
+        std::thread::sleep(Duration::from_millis(1500));
+        let after = read();
+        assert_ne!(after["updated"], first["updated"]);
+        assert_eq!(after["events"][0]["m"], "새 활동");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
