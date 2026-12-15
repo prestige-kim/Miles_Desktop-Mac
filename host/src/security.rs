@@ -1,4 +1,4 @@
-//! 호스트 보안 설정: 접속 범위(listen), 설정 파일 이전, 접속 허용 목록(allow).
+//! 호스트 보안 설정: 접속 범위(listen), 설정 파일 이전, 접속 허용 목록(allow), 인증 실패 제한, 접속 키 검사.
 //!
 //! 여기 있는 함수는 파일·네트워크를 직접 다루지 않는 것이 많아서 단위 테스트로 확인한다.
 
@@ -287,6 +287,110 @@ impl AllowGate {
     }
 }
 
+// ---------------------------------------------------------------- 인증 실패 제한
+
+/// 주소별: 5번 연달아 틀리면 1분 차단
+const PER_IP_LIMIT: u32 = 5;
+const PER_IP_WINDOW: Duration = Duration::from_secs(60);
+/// 전체: 1분 동안 20번 넘게 틀리면 5분 동안 모든 새 핸드셰이크 거부 (주소를 바꿔 가며 시도하는 경우)
+const GLOBAL_LIMIT: usize = 20;
+const GLOBAL_WINDOW: Duration = Duration::from_secs(60);
+const GLOBAL_LOCKOUT: Duration = Duration::from_secs(300);
+
+#[derive(Default)]
+pub struct Limiter {
+    per_ip: HashMap<IpAddr, (u32, Instant)>,
+    /// 최근 1분 동안의 실패 시각 (모든 주소)
+    recent: std::collections::VecDeque<Instant>,
+    locked_until: Option<Instant>,
+}
+
+/// 핸드셰이크를 막을지
+#[derive(Debug, PartialEq)]
+pub enum Block {
+    No,
+    Ip,
+    /// 전체 잠금 (남은 시간)
+    Global(Duration),
+}
+
+impl Limiter {
+    pub fn check(&mut self, ip: IpAddr, now: Instant) -> Block {
+        if let Some(until) = self.locked_until {
+            if now < until {
+                return Block::Global(until - now);
+            }
+            self.locked_until = None;
+        }
+        match self.per_ip.get(&ip) {
+            Some((n, t)) if now.duration_since(*t) < PER_IP_WINDOW => {
+                if *n >= PER_IP_LIMIT {
+                    Block::Ip
+                } else {
+                    Block::No
+                }
+            }
+            Some(_) => {
+                self.per_ip.remove(&ip);
+                Block::No
+            }
+            None => Block::No,
+        }
+    }
+
+    /// 인증 실패 기록. 이번 실패로 전체 잠금이 시작되면 true
+    pub fn fail(&mut self, ip: IpAddr, now: Instant) -> bool {
+        // 오래된 기록은 정리 (주소가 계속 바뀌어도 표가 끝없이 커지지 않도록)
+        if self.per_ip.len() > 256 {
+            self.per_ip.retain(|_, (_, t)| now.duration_since(*t) < PER_IP_WINDOW);
+        }
+        let e = self.per_ip.entry(ip).or_insert((0, now));
+        e.0 += 1;
+        e.1 = now;
+
+        while self.recent.front().is_some_and(|t| now.duration_since(*t) >= GLOBAL_WINDOW) {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(now);
+        if self.recent.len() > GLOBAL_LIMIT && self.locked_until.is_none_or(|u| now >= u) {
+            self.locked_until = Some(now + GLOBAL_LOCKOUT);
+            self.recent.clear();
+            return true;
+        }
+        false
+    }
+
+    pub fn success(&mut self, ip: IpAddr) {
+        self.per_ip.remove(&ip);
+    }
+}
+
+// ---------------------------------------------------------------- 접속 키 검사
+
+/// 사용자가 직접 정한 키의 최소 길이
+pub const MIN_KEY_LEN: usize = 16;
+
+/// 자동 생성 키 형식 `XXXXX-XXXXX-XXXXX-XXXXX` (miles_common::secure::generate_key)
+pub fn is_generated_key(k: &str) -> bool {
+    const ALPHABET: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let parts: Vec<&str> = k.split('-').collect();
+    parts.len() == 4 && parts.iter().all(|p| p.len() == 5 && p.chars().all(|c| ALPHABET.contains(c)))
+}
+
+/// 호스트가 이 키로 접속을 받아도 되는지. 안 되면 이유
+pub fn check_key(key: &str) -> Result<(), String> {
+    let k = key.trim();
+    if is_generated_key(k) || k.chars().count() >= MIN_KEY_LEN {
+        Ok(())
+    } else {
+        Err(format!(
+            "접속 키가 너무 짧습니다 ({}자, {MIN_KEY_LEN}자 이상 필요). 접속을 받지 않습니다. \
+             Miles_Desktop_Host --new-key 로 새 키를 만들거나 설정 파일의 key 를 늘린 뒤 다시 시작하세요.",
+            k.chars().count()
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,5 +515,59 @@ mod tests {
         assert!(!gate.check(ip("100.64.0.3")));
         // 빈 목록 = 모두 허용
         assert!(AllowGate::new(AllowList::default(), Box::new(Vec::new)).check(ip("1.2.3.4")));
+    }
+
+    #[test]
+    fn per_ip_limit() {
+        let mut l = Limiter::default();
+        let t0 = Instant::now();
+        let a = ip("100.64.0.5");
+        for i in 0..5 {
+            assert_eq!(l.check(a, t0), Block::No, "{i}번째 시도 전");
+            l.fail(a, t0);
+        }
+        assert_eq!(l.check(a, t0), Block::Ip);
+        assert_eq!(l.check(ip("100.64.0.6"), t0), Block::No, "다른 주소는 영향 없음");
+        assert_eq!(l.check(a, t0 + Duration::from_secs(61)), Block::No, "1분 뒤 풀림");
+    }
+
+    #[test]
+    fn global_lockout_after_20_failures_in_a_minute() {
+        let mut l = Limiter::default();
+        let t0 = Instant::now();
+        // 주소를 바꿔 가며 20번: 아직 잠기지 않음
+        for i in 0..20u8 {
+            assert!(!l.fail(ip(&format!("100.64.1.{i}")), t0 + Duration::from_secs(i as u64)));
+        }
+        assert_eq!(l.check(ip("100.64.9.9"), t0 + Duration::from_secs(20)), Block::No);
+        // 21번째에 전체 잠금
+        assert!(l.fail(ip("100.64.1.200"), t0 + Duration::from_secs(21)));
+        let t = t0 + Duration::from_secs(22);
+        assert!(matches!(l.check(ip("100.64.9.9"), t), Block::Global(_)), "처음 보는 주소도 거부");
+        assert!(matches!(l.check(ip("100.64.9.9"), t0 + Duration::from_secs(21 + 299)), Block::Global(_)));
+        assert_eq!(l.check(ip("100.64.9.9"), t0 + Duration::from_secs(21 + 300)), Block::No, "5분 뒤 풀림");
+    }
+
+    #[test]
+    fn slow_failures_do_not_lock_globally() {
+        let mut l = Limiter::default();
+        let t0 = Instant::now();
+        // 1분에 20번을 넘지 않으면 (4초 간격) 잠기지 않는다
+        for i in 0..60u64 {
+            assert!(!l.fail(ip(&format!("100.64.2.{}", i % 250)), t0 + Duration::from_secs(i * 4)));
+        }
+    }
+
+    #[test]
+    fn key_rules() {
+        assert!(check_key(&miles_common::secure::generate_key()).is_ok());
+        assert!(check_key("ABCDE-FGHJK-LMNPQ-RSTUV").is_ok());
+        assert!(check_key("correct-horse-battery").is_ok(), "직접 정한 16자 이상");
+        assert!(check_key("short-key-12").is_err());
+        assert!(check_key("  fifteen-chars!! ").is_err(), "앞뒤 공백은 세지 않음 (15자)");
+        assert!(check_key(" sixteen-chars!!! ").is_ok(), "16자는 허용");
+        assert!(check_key("한글로된아주긴접속키입니다열여섯").is_ok(), "바이트가 아니라 글자 수로 센다 (16자)");
+        assert!(check_key("한글로된긴접속키입니다열다섯").is_err(), "16자 미만 (14자)");
+        assert!(!is_generated_key("ABCDE-FGHJK-LMNPQ-RSTU0"), "0 은 생성 문자에 없음");
     }
 }

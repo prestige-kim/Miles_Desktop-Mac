@@ -20,7 +20,6 @@ fn main() {
 }
 
 mod app {
-    use std::collections::HashMap;
     use std::io::ErrorKind;
     use std::net::{IpAddr, TcpListener, UdpSocket};
     use std::path::{Path, PathBuf};
@@ -170,35 +169,6 @@ ctrl_as_command = false
         }
     }
 
-    struct Limiter {
-        map: HashMap<IpAddr, (u32, Instant)>,
-    }
-
-    impl Limiter {
-        fn blocked(&mut self, ip: IpAddr) -> bool {
-            match self.map.get(&ip) {
-                Some((n, t)) if *n >= 5 && t.elapsed() < Duration::from_secs(60) => true,
-                Some((_, t)) if t.elapsed() >= Duration::from_secs(60) => {
-                    self.map.remove(&ip);
-                    false
-                }
-                _ => false,
-            }
-        }
-        fn fail(&mut self, ip: IpAddr) {
-            // 오래된 기록은 정리 (주소가 계속 바뀌어도 표가 끝없이 커지지 않도록)
-            if self.map.len() > 256 {
-                self.map.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(60));
-            }
-            let e = self.map.entry(ip).or_insert((0, Instant::now()));
-            e.0 += 1;
-            e.1 = Instant::now();
-        }
-        fn success(&mut self, ip: IpAddr) {
-            self.map.remove(&ip);
-        }
-    }
-
     fn print_help() {
         println!(
             "Miles Desktop 호스트 {}\n\n\
@@ -290,8 +260,11 @@ ctrl_as_command = false
                 std::process::exit(1);
             }
         };
-        if key.trim().len() < 12 {
-            println!("⚠ 접속 키가 짧습니다 ({}자). 인터넷에 노출된다면 16자 이상을 권장합니다.", key.trim().len());
+        // 직접 정한 키가 짧으면 접속을 받지 않는다 (프로세스는 살아 있으면서 대시보드에 이유를 보여 준다.
+        // 종료하면 launchd 가 10초마다 다시 띄우기만 하고 이유가 보이지 않는다)
+        let key_problem = security::check_key(&key).err();
+        if let Some(p) = &key_problem {
+            eprintln!("⚠ {p}");
         }
         let psk = secure::derive_psk(&key);
 
@@ -370,7 +343,14 @@ ctrl_as_command = false
         for n in security_notes {
             hub.event("error", n);
         }
-        let limiter = Arc::new(Mutex::new(Limiter { map: HashMap::new() }));
+        if let Some(p) = key_problem {
+            hub.set_note(&p);
+            hub.event("error", p);
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
+        let limiter = Arc::new(Mutex::new(security::Limiter::default()));
 
         // 접속 대기 루프. '꺼짐' 표시 파일을 주기적으로 확인해서
         // 꺼지면 포트를 닫고 현재 연결을 끊으며, 다시 켜지면 포트를 연다.
@@ -488,8 +468,8 @@ ctrl_as_command = false
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                     return;
                 }
-                let blocked = limiter.lock().unwrap().blocked(peer.ip());
-                match secure::host_handshake(stream, &psk, blocked) {
+                let block = limiter.lock().unwrap().check(peer.ip(), Instant::now());
+                match secure::host_handshake(stream, &psk, block != security::Block::No) {
                     Ok(ch) => {
                         limiter.lock().unwrap().success(peer.ip());
                         if hub.disabled.load(Ordering::SeqCst) {
@@ -500,11 +480,20 @@ ctrl_as_command = false
                     }
                     Err(HandshakeError::AuthFailed) => {
                         hub.event("auth", format!("인증 실패: {} (접속 키 불일치)", peer.ip()));
-                        limiter.lock().unwrap().fail(peer.ip());
+                        if limiter.lock().unwrap().fail(peer.ip(), Instant::now()) {
+                            hub.event(
+                                "blocked",
+                                "인증 실패가 1분에 20번을 넘어 5분 동안 모든 새 접속을 거부합니다".into(),
+                            );
+                        }
                     }
-                    Err(HandshakeError::Blocked) => {
-                        hub.event("blocked", format!("차단 중인 주소의 접속 거부: {}", peer.ip()))
-                    }
+                    Err(HandshakeError::Blocked) => match block {
+                        // 전체 잠금 중에는 시도마다 기록하지 않는다 (활동 기록이 밀려나지 않도록)
+                        security::Block::Global(left) => {
+                            log!("전체 잠금 중 접속 거부: {} (남은 시간 {}초)", peer.ip(), left.as_secs())
+                        }
+                        _ => hub.event("blocked", format!("차단 중인 주소의 접속 거부: {}", peer.ip())),
+                    },
                     Err(HandshakeError::VersionMismatch { peer: v }) => {
                         hub.event("version", format!("버전 불일치로 거부: {} (클라이언트 v{v})", peer.ip()))
                     }
