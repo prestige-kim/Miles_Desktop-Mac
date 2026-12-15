@@ -9,8 +9,6 @@ pub mod config;
 pub mod presence;
 pub mod proto;
 pub mod secure;
-#[cfg(windows)]
-pub mod winclip;
 
 /// 기본 TCP 포트.
 pub const DEFAULT_PORT: u16 = 47800;

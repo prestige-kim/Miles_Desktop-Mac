@@ -1,20 +1,15 @@
-//! Miles Desktop 호스트 (Windows, macOS).
+//! Miles Desktop 호스트 (macOS 전용).
 //!
 //! 사용법:
 //!   Miles_Desktop_Host                 설정 파일(Miles_Desktop_Host.conf)로 실행
-//!                           (Windows: 실행 파일과 같은 폴더, macOS: ~/Library/Application Support/Miles_Desktop)
+//!                           (~/Library/Application Support/Miles_Desktop)
 //!   Miles_Desktop_Host --new-key       새 접속 키를 만들어 설정 파일에 저장
-//!   Miles_Desktop_Host --bench         캡처/인코딩 성능 측정 (Windows)
 //!   Miles_Desktop_Host --config PATH   다른 설정 파일 사용
 
-#[cfg(windows)]
-mod bench;
 mod convert;
 mod cursor;
 mod encoder;
 mod hub;
-#[cfg(windows)]
-mod oh264;
 mod platform;
 mod session;
 mod types;
@@ -106,7 +101,7 @@ ctrl_as_command = false
 
     /// Miles Desktop 대시보드가 만드는 '꺼짐' 표시 파일.
     /// 관리자 권한 없이 켜고 끌 수 있도록 사용자 상태 폴더에 둔다
-    /// (Windows: %LOCALAPPDATA%\Miles_Desktop, macOS: ~/Library/Application Support/Miles_Desktop).
+    /// (~/Library/Application Support/Miles_Desktop).
     /// 파일이 있으면 접속을 받지 않으며, 컴퓨터를 다시 켜도 꺼진 상태가 유지된다.
     /// MILES_STATE_DIR 환경 변수가 있으면 그곳 (개발·시험용: 설치된 호스트와 분리)
     fn state_dir_override() -> Option<PathBuf> {
@@ -174,7 +169,6 @@ ctrl_as_command = false
             "Miles Desktop 호스트 {}\n\n\
              Miles_Desktop_Host                 실행 (설정: {})\n\
              Miles_Desktop_Host --new-key       새 접속 키 생성\n\
-             Miles_Desktop_Host --bench         캡처/인코딩 성능 측정 (Windows)\n\
              Miles_Desktop_Host --config PATH   다른 설정 파일 사용",
             env!("CARGO_PKG_VERSION"),
             sys::default_config_path().display()
@@ -247,14 +241,6 @@ ctrl_as_command = false
             max_inflight: cfg.u32_or("max_inflight", 3).clamp(1, 16) as usize,
             host_name: sys::host_name(),
         };
-
-        if args.iter().any(|a| a == "--bench") {
-            #[cfg(windows)]
-            crate::bench::run(&settings);
-            #[cfg(not(windows))]
-            eprintln!("--bench 는 Windows 에서만 지원합니다.");
-            return;
-        }
 
         let key = match cfg.str("key") {
             Some(k) if !k.trim().is_empty() => k.to_string(),

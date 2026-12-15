@@ -7,18 +7,14 @@
 
 use std::path::{Path, PathBuf};
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub use self::windows::*;
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 pub use self::macos::*;
 
-#[cfg(not(any(windows, target_os = "macos")))]
-compile_error!("Miles_Desktop_Host 는 Windows 와 macOS 만 지원합니다.");
+#[cfg(not(target_os = "macos"))]
+compile_error!("이 포크는 macOS 전용입니다.");
 
 /// 실행 파일이 있는 폴더
 #[cfg_attr(target_os = "macos", allow(dead_code))]

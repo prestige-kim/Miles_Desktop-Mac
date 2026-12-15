@@ -1,4 +1,4 @@
-//! Miles Desktop 클라이언트 (macOS, Windows).
+//! Miles Desktop 클라이언트 (macOS 전용).
 //!
 //! 사용법:
 //!   Miles_Desktop_Client                 설정 파일로 접속
@@ -11,10 +11,8 @@
 //! 단축키 (macOS: Control+Option+Command, Windows: Ctrl+Alt+Win 과 함께):
 //!   F  전체 화면 전환     M  다음 모니터     Q  종료
 
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
-// Windows: 콘솔 창 없이 실행 (터미널에서 실행하면 그 터미널에 로그를 출력)
-#![cfg_attr(windows, windows_subsystem = "windows")]
-
+#[cfg(not(target_os = "macos"))]
+compile_error!("이 포크는 macOS 전용입니다.");
 
 mod app;
 mod i18n;
@@ -22,10 +20,8 @@ mod keymap;
 #[cfg(target_os = "macos")]
 mod mac;
 mod net;
-#[cfg(soft)]
+#[cfg(feature = "soft-decode")]
 mod soft;
-#[cfg(windows)]
-mod win;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -37,7 +33,6 @@ use crate::app::{App, ClientOptions};
 use crate::keymap::{CommandAs, KeyOptions};
 use crate::net::NetEvent;
 
-#[cfg(not(windows))]
 const CONFIG_TEMPLATE: &str = r#"# Miles Desktop 클라이언트 설정
 
 # 원격 컴퓨터 주소 (Tailscale IP 권장, 예: 100.101.102.103 또는 100.101.102.103:47800)
@@ -65,28 +60,6 @@ clipboard = true
 fullscreen = false
 "#;
 
-#[cfg(windows)]
-const CONFIG_TEMPLATE: &str = r#"# Miles Desktop 클라이언트 설정
-
-# 원격 컴퓨터 주소 (Tailscale IP 권장, 예: 100.101.102.103 또는 100.101.102.103:47800)
-host = "__HOST__"
-
-# 접속 키 (원격 컴퓨터 Miles_Desktop_Host.conf 의 key 와 같아야 함)
-key = "__KEY__"
-
-# 창이 활성일 때 Win 키, Alt+Tab, Alt+F4 같은 시스템 단축키도 원격으로 보냄
-# (false 면 내 PC 에서 동작. Ctrl+Alt+Del 은 항상 내 PC)
-capture_system_keys = true
-
-# 스크롤 속도 배율
-scroll_speed = 1.0
-
-# 텍스트 클립보드 동기화
-clipboard = true
-
-# 시작할 때 전체 화면
-fullscreen = false
-"#;
 
 #[cfg(target_os = "macos")]
 const HOTKEY_MODS: &str = "Control+Option+Command";
@@ -97,12 +70,6 @@ fn config_path(args: &[String]) -> PathBuf {
     if let Some(p) = args.iter().position(|a| a == "--config").and_then(|i| args.get(i + 1)) {
         return PathBuf::from(p);
     }
-    #[cfg(windows)]
-    let (path, old) = {
-        let base = PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into()));
-        (base.join("Miles_Desktop").join("client.conf"), base.join("RemoteDesk").join("client.conf"))
-    };
-    #[cfg(not(windows))]
     let (path, old) = {
         let base = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config");
         (base.join("miles_desktop").join("client.conf"), base.join("remotedesk").join("client.conf"))
@@ -157,11 +124,6 @@ fn run_setup(path: &PathBuf) -> bool {
 }
 
 fn main() {
-    #[cfg(windows)]
-    unsafe {
-        // 터미널에서 실행했으면 그 콘솔에 붙어서 로그/도움말을 보여준다
-        let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
-    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
@@ -224,14 +186,12 @@ fn main() {
             },
             right_command_hangul: cfg.bool_or("right_command_hangul", true),
             right_option_hanja: cfg.bool_or("right_option_hanja", false),
-            solo_win: cfg!(windows),
         },
         scroll_speed: cfg.f64_or("scroll_speed", 1.0).clamp(0.05, 20.0),
         clipboard: cfg.bool_or("clipboard", true),
         view_only: args.iter().any(|a| a == "--view-only"),
         soft: args.iter().any(|a| a == "--soft"),
         fullscreen: args.iter().any(|a| a == "--fullscreen") || cfg.bool_or("fullscreen", false),
-        capture_keys: cfg.bool_or("capture_system_keys", true),
         name: arg_value(&args, "--name").unwrap_or_default(),
         exit_on_fatal: args.iter().any(|a| a == "--exit-on-fatal"),
         stats: args.iter().any(|a| a == "--stats"),

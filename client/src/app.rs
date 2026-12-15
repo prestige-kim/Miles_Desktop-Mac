@@ -28,9 +28,6 @@ pub struct ClientOptions {
     #[allow(dead_code)]
     pub soft: bool,
     pub fullscreen: bool,
-    /// Windows: 창이 활성일 때 Win 키·Alt+Tab 같은 시스템 단축키도 원격으로 보낸다
-    #[allow(dead_code)]
-    pub capture_keys: bool,
     /// 연결 전 창 제목에 쓸 기기 이름 (대시보드가 넘겨줌)
     pub name: String,
     /// 다시 시도해도 소용없는 오류(접속 키 불일치 등)면 "FATAL: 이유" 를 출력하고 종료 (대시보드가 이유를 표시)
@@ -46,7 +43,7 @@ pub struct ClientOptions {
 enum Renderer {
     #[cfg(target_os = "macos")]
     Vt(crate::mac::vt::VtRenderer),
-    #[cfg(soft)]
+    #[cfg(feature = "soft-decode")]
     Soft(crate::soft::SoftRenderer),
 }
 
@@ -79,11 +76,6 @@ pub struct App {
     pending_win: Option<u16>,
     win_down: Option<u16>,
     swallowed: HashSet<KeyCode>,
-    /// Windows 훅 경로: 눌려 있는 (스캔코드, 확장) / 단축키로 쓰여 떼기를 보내지 않을 키
-    #[allow(dead_code)]
-    raw_held: HashSet<(u16, bool)>,
-    #[allow(dead_code)]
-    raw_swallowed: HashSet<(u16, bool)>,
     scroll_acc: (f64, f64),
     last_mouse: Option<(u16, u16)>,
 
@@ -130,8 +122,6 @@ impl App {
             pending_win: None,
             win_down: None,
             swallowed: HashSet::new(),
-            raw_held: HashSet::new(),
-            raw_swallowed: HashSet::new(),
             scroll_acc: (0.0, 0.0),
             last_mouse: None,
             cursors: HashMap::new(),
@@ -220,8 +210,6 @@ impl App {
         self.pending_win = None;
         self.win_down = None;
         self.swallowed.clear();
-        self.raw_held.clear();
-        self.raw_swallowed.clear();
         self.send_input(ClientMsg::ReleaseAll);
     }
 
@@ -277,38 +265,6 @@ impl App {
         self.apply_key(map_key(code, &self.opts.keys), pressed, repeat);
     }
 
-    /// Windows 키보드 훅으로 받은 키
-    #[cfg(windows)]
-    fn on_raw_key(&mut self, k: crate::win::RawKey, el: &ActiveEventLoop) {
-        let id = (k.scan, k.extended);
-        let repeat = k.down && !self.raw_held.insert(id);
-        if !k.down {
-            self.raw_held.remove(&id);
-        }
-        if k.down && !repeat && !k.extended {
-            let held = |sc: u16, ext: Option<bool>| {
-                self.raw_held.iter().any(|&(s, e)| s == sc && ext.is_none_or(|x| x == e))
-            };
-            let combo = held(0x1D, None) && held(0x38, None) && (held(0x5B, Some(true)) || held(0x5C, Some(true)));
-            let code = match k.scan {
-                0x21 => Some(KeyCode::KeyF),
-                0x32 => Some(KeyCode::KeyM),
-                0x10 => Some(KeyCode::KeyQ),
-                _ => None,
-            };
-            if let (true, Some(code)) = (combo, code) {
-                if self.run_hotkey(code, el) {
-                    self.raw_swallowed.insert(id);
-                    return;
-                }
-            }
-        }
-        if !k.down && self.raw_swallowed.remove(&id) {
-            return;
-        }
-        self.apply_key(crate::keymap::map_raw(k.vk, k.scan, k.extended), k.down, repeat);
-    }
-
     fn apply_key(&mut self, mapped: Mapped, pressed: bool, repeat: bool) {
         match mapped {
             Mapped::Ignore => {}
@@ -318,14 +274,9 @@ impl App {
                         self.pending_win = Some(sc);
                     }
                 } else {
-                    // 맥: ⌘ 단독 입력은 무시 (⌘+Space, ⌘+Tab 같은 맥 단축키가 시작 메뉴를 열지 않도록)
-                    // Windows: Win 키만 눌렀다 떼면 원격 시작 메뉴를 연다
+                    // ⌘ 단독 입력은 무시 (다른 키와 함께 눌릴 때만 원격으로 보낸다)
                     if self.pending_win == Some(sc) {
                         self.pending_win = None;
-                        if self.opts.keys.solo_win {
-                            self.send_input(ClientMsg::Key { scancode: sc, extended: true, down: true });
-                            self.send_input(ClientMsg::Key { scancode: sc, extended: true, down: false });
-                        }
                     }
                     if self.win_down == Some(sc) {
                         self.win_down = None;
@@ -350,36 +301,27 @@ impl App {
 
     /// 원격 Caps Lock 을 내 컴퓨터 상태와 맞춘다.
     /// 맥: winit 이 Caps Lock 을 키 이벤트로 주지 않으므로 키를 누를 때마다 확인.
-    /// Windows: Caps Lock 키 자체를 양쪽에 보내므로 창이 활성화되거나 연결될 때만 확인.
-    #[cfg(any(target_os = "macos", windows))]
     fn sync_caps_lock(&mut self) {
         #[cfg(target_os = "macos")]
         let on = crate::mac::sys::caps_lock_on();
-        #[cfg(windows)]
-        let on = crate::win::caps_lock_on();
         if self.caps != Some(on) && self.connected {
             self.caps = Some(on);
             self.send_input(ClientMsg::CapsLock { on });
         }
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn poll_clipboard(&mut self) {
         if !self.opts.clipboard || !self.connected || !self.focused {
             return;
         }
         #[cfg(target_os = "macos")]
         let cc = crate::mac::sys::pasteboard_change_count();
-        #[cfg(windows)]
-        let cc = crate::win::clipboard_seq();
         if cc == self.clip_change {
             return;
         }
         self.clip_change = cc;
         #[cfg(target_os = "macos")]
         let text = crate::mac::sys::pasteboard_text();
-        #[cfg(windows)]
-        let text = crate::win::clipboard_text(self.hwnd());
         if let Some(text) = text {
             if !text.is_empty() && text.len() <= miles_common::proto::MAX_CLIPBOARD_BYTES && self.clip_last_text.as_deref() != Some(&text) {
                 self.send(ClientMsg::Clipboard { text: text.clone() });
@@ -396,23 +338,10 @@ impl App {
         {
             self.clip_change = crate::mac::sys::set_pasteboard_text(&text);
         }
-        #[cfg(windows)]
-        {
-            self.clip_change = crate::win::set_clipboard_text(self.hwnd(), &text);
-        }
         self.clip_last_text = Some(text);
     }
 
-    #[cfg(windows)]
-    fn hwnd(&self) -> isize {
-        self.window.as_deref().map(crate::win::hwnd_of).unwrap_or(0)
-    }
 
-    /// Windows: 연결 중이고 창이 활성일 때만 키를 가로챈다
-    fn update_key_capture(&self) {
-        #[cfg(windows)]
-        crate::win::set_capture(self.opts.capture_keys && self.focused && self.connected && !self.opts.view_only);
-    }
 
     fn count_frame(&mut self) {
         self.frames += 1;
@@ -470,13 +399,6 @@ impl ApplicationHandler<NetEvent> for App {
             .with_title(if self.opts.name.is_empty() { "Miles Desktop".to_string() } else { format!("Miles Desktop — {}", self.opts.name) })
             .with_inner_size(LogicalSize::new(1280.0, 760.0))
             .with_min_inner_size(LogicalSize::new(320.0, 200.0));
-        #[cfg(windows)]
-        {
-            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
-            if let Ok(icon) = winit::window::Icon::from_resource(1, None) {
-                attrs = attrs.with_window_icon(Some(icon.clone())).with_taskbar_icon(Some(icon));
-            }
-        }
         let window = match el.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -486,8 +408,6 @@ impl ApplicationHandler<NetEvent> for App {
             }
         };
         self.window = Some(window.clone());
-        #[cfg(windows)]
-        crate::win::start_key_hook(self.proxy.clone(), &window);
 
         if let Some(err) = self.opts.config_error.clone() {
             self.status = err;
@@ -511,7 +431,7 @@ impl ApplicationHandler<NetEvent> for App {
                 None => log!("NSView 를 얻지 못했습니다"),
             }
         }
-        #[cfg(soft)]
+        #[cfg(feature = "soft-decode")]
         if self.renderer.is_none() {
             let slot = crate::soft::SharedFrame::default();
             match crate::soft::SoftRenderer::new(window.clone(), slot.clone()) {
@@ -555,7 +475,7 @@ impl ApplicationHandler<NetEvent> for App {
                 el.exit();
             }
             WindowEvent::RedrawRequested => {
-                #[cfg(soft)]
+                #[cfg(feature = "soft-decode")]
                 if let Some(Renderer::Soft(r)) = &mut self.renderer {
                     r.redraw();
                 }
@@ -567,13 +487,11 @@ impl ApplicationHandler<NetEvent> for App {
             }
             WindowEvent::Focused(f) => {
                 self.focused = f;
-                self.update_key_capture();
                 if !f {
                     // 포커스를 잃으면 눌린 키를 모두 떼서 '키 끼임' 방지
                     self.release_everything();
                 } else {
                     self.mods = ModifiersState::empty();
-                    #[cfg(any(target_os = "macos", windows))]
                     {
                         self.caps = None;
                         self.sync_caps_lock();
@@ -585,11 +503,6 @@ impl ApplicationHandler<NetEvent> for App {
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 // 포커스 변경 시 winit 이 만들어내는 가짜 키 이벤트는 무시 (ReleaseAll 로 처리)
                 if is_synthetic {
-                    return;
-                }
-                // Windows: 키보드 훅이 가로채는 중이면 훅 경로(on_raw_key)로만 처리
-                #[cfg(windows)]
-                if crate::win::capturing() {
                     return;
                 }
                 if let PhysicalKey::Code(code) = event.physical_key {
@@ -657,13 +570,11 @@ impl ApplicationHandler<NetEvent> for App {
                 self.monitor = (monitor, monitor_count);
                 self.status.clear();
                 self.fit_window_once(width as u32, height as u32);
-                self.update_key_capture();
                 self.log_state(format!("원격 화면 {width}x{height} (모니터 {}/{monitor_count})", monitor + 1));
                 if first {
                     // 연결 직후 클립보드/Caps Lock 상태를 한 번 맞춤
                     self.clip_change = -1;
                     self.caps = None;
-                    #[cfg(any(target_os = "macos", windows))]
                     if self.focused {
                         self.sync_caps_lock();
                         self.poll_clipboard();
@@ -672,7 +583,6 @@ impl ApplicationHandler<NetEvent> for App {
             }
             NetEvent::Fatal(e) => {
                 self.connected = false;
-                self.update_key_capture();
                 if self.opts.exit_on_fatal {
                     eprintln!("FATAL: {e}");
                     self.release_everything();
@@ -685,7 +595,6 @@ impl ApplicationHandler<NetEvent> for App {
                 self.log_state(format!("연결 끊김: {reason}"));
                 self.status = reason;
                 self.rtt = None;
-                self.update_key_capture();
             }
             NetEvent::Video { seq, width, height, keyframe, data } => {
                 self.frame = Some((width as u32, height as u32));
@@ -750,11 +659,6 @@ impl ApplicationHandler<NetEvent> for App {
                 }
                 self.status = crate::i18n::host_status(&s);
             }
-            #[cfg(windows)]
-            NetEvent::LocalKey(k) => {
-                self.on_raw_key(k, el);
-                return;
-            }
             NetEvent::Rtt(r) => {
                 self.rtt = Some(match self.rtt {
                     Some(old) => old * 0.6 + r * 0.4,
@@ -772,10 +676,6 @@ impl ApplicationHandler<NetEvent> for App {
             #[cfg(target_os = "macos")]
             if self.focused && self.connected {
                 self.sync_caps_lock();
-                self.poll_clipboard();
-            }
-            #[cfg(windows)]
-            if self.focused && self.connected {
                 self.poll_clipboard();
             }
         }

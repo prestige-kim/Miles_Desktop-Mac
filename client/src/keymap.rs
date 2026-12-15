@@ -24,9 +24,6 @@ pub struct KeyOptions {
     pub right_command_hangul: bool,
     /// 오른쪽 ⌥ = 한자
     pub right_option_hanja: bool,
-    /// Windows 키를 혼자 눌렀다 떼면 원격 시작 메뉴를 연다 (Windows 클라이언트).
-    /// false 면 다른 키와 함께 눌릴 때만 보낸다 (맥: ⌘ 단독 입력 무시)
-    pub solo_win: bool,
 }
 
 /// 변환 결과
@@ -43,24 +40,6 @@ pub enum Mapped {
 
 pub const VK_HANGUL: u16 = 0x15;
 pub const VK_HANJA: u16 = 0x19;
-#[cfg(any(windows, test))]
-const VK_PAUSE: u16 = 0x13;
-
-/// Windows 저수준 훅의 키 → 보낼 값.
-#[cfg(any(windows, test))]
-pub fn map_raw(vk: u16, scan: u16, extended: bool) -> Mapped {
-    match vk {
-        VK_HANGUL => Mapped::Vk(VK_HANGUL),
-        VK_HANJA => Mapped::Vk(VK_HANJA),
-        0x5B => Mapped::LazyWin(0x5B),
-        0x5C => Mapped::LazyWin(0x5C),
-        // Pause 는 스캔코드가 특이해서(E1 1D 45) 가상 키로 보낸다
-        VK_PAUSE => Mapped::Vk(VK_PAUSE),
-        _ if scan == 0 => Mapped::Vk(vk),
-        _ => Mapped::Scan(scan, extended),
-    }
-}
-
 pub fn map_key(code: KeyCode, o: &KeyOptions) -> Mapped {
     match code {
         KeyCode::SuperLeft => match o.command_as {
@@ -228,7 +207,7 @@ mod tests {
     use super::*;
 
     const OPTS: KeyOptions =
-        KeyOptions { command_as: CommandAs::Win, right_command_hangul: true, right_option_hanja: false, solo_win: false };
+        KeyOptions { command_as: CommandAs::Win, right_command_hangul: true, right_option_hanja: false };
 
     #[test]
     fn letters_and_arrows() {
@@ -242,21 +221,10 @@ mod tests {
         assert_eq!(map_key(KeyCode::SuperLeft, &OPTS), Mapped::LazyWin(0x5B));
         assert_eq!(map_key(KeyCode::SuperRight, &OPTS), Mapped::Vk(VK_HANGUL));
         let ctrl =
-            KeyOptions { command_as: CommandAs::Ctrl, right_command_hangul: false, right_option_hanja: true, solo_win: false };
+            KeyOptions { command_as: CommandAs::Ctrl, right_command_hangul: false, right_option_hanja: true };
         assert_eq!(map_key(KeyCode::SuperLeft, &ctrl), Mapped::Scan(0x1D, false));
         assert_eq!(map_key(KeyCode::SuperRight, &ctrl), Mapped::Scan(0x1D, true));
         assert_eq!(map_key(KeyCode::AltRight, &ctrl), Mapped::Vk(VK_HANJA));
-    }
-
-    #[test]
-    fn raw_windows_keys() {
-        assert_eq!(map_raw(0x41, 0x1E, false), Mapped::Scan(0x1E, false)); // A
-        assert_eq!(map_raw(0x25, 0x4B, true), Mapped::Scan(0x4B, true)); // ←
-        assert_eq!(map_raw(0x15, 0x72, false), Mapped::Vk(VK_HANGUL)); // 한/영
-        assert_eq!(map_raw(0x15, 0x38, true), Mapped::Vk(VK_HANGUL)); // 오른쪽 Alt 를 한/영으로 쓰는 자판
-        assert_eq!(map_raw(0x5B, 0x5B, true), Mapped::LazyWin(0x5B));
-        assert_eq!(map_raw(0x13, 0x45, false), Mapped::Vk(0x13)); // Pause
-        assert_eq!(map_raw(0xAD, 0, false), Mapped::Vk(0xAD)); // 스캔코드 없는 미디어 키
     }
 
     #[test]

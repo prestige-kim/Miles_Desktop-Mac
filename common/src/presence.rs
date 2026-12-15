@@ -23,14 +23,6 @@ pub fn default_state_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("MILES_STATE_DIR") {
         return PathBuf::from(p);
     }
-    #[cfg(windows)]
-    {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Miles_Desktop")
-    }
-    #[cfg(not(windows))]
     {
         std::env::var_os("HOME")
             .map(PathBuf::from)

@@ -1,4 +1,4 @@
-//! Miles Desktop 대시보드 (Windows, macOS).
+//! Miles Desktop 대시보드 (macOS 전용).
 //!
 //! 한 프로그램에서 두 가지를 한다.
 //! - 이 기기 공유하기(호스트): Miles_Desktop_Host 를 켜고 끄고, 지금 어떤 기기가 제어 중인지 보여준다.
@@ -6,16 +6,13 @@
 //! - 다른 기기에 연결하기(클라이언트): Tailscale 기기 목록에서 골라 연결 창(Miles_Desktop_Client)을 연다.
 //!   접속 키는 기기별로 저장할 수 있다(상태 폴더의 devices.json, 나만 읽을 수 있는 위치).
 //!
-//! 화면은 WebView(Windows: WebView2, macOS: WKWebView)에 내장 HTML(ui.html)을 띄운다.
+//! 화면은 WKWebView 에 내장 HTML(ui.html)을 띄운다.
 
-#![cfg_attr(windows, windows_subsystem = "windows")]
-
-#[cfg_attr(windows, path = "sys_windows.rs")]
-#[cfg_attr(target_os = "macos", path = "sys_macos.rs")]
+#[path = "sys_macos.rs"]
 mod sys;
 
-#[cfg(not(any(windows, target_os = "macos")))]
-compile_error!("Miles Desktop 대시보드는 Windows 와 macOS 만 지원합니다.");
+#[cfg(not(target_os = "macos"))]
+compile_error!("이 포크는 macOS 전용입니다.");
 
 use std::cell::Cell;
 use std::collections::VecDeque;

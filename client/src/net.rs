@@ -31,9 +31,6 @@ pub enum NetEvent {
     Clipboard(String),
     HostStatus(String),
     Rtt(f64),
-    /// Windows 키보드 훅이 가로챈 키 (네트워크가 아니라 win.rs 에서 온다)
-    #[cfg(windows)]
-    LocalKey(crate::win::RawKey),
 }
 
 /// 영상 처리 방식
@@ -42,7 +39,7 @@ pub enum VideoSink {
     #[allow(dead_code)]
     Forward,
     /// 네트워크 스레드에서 바로 디코딩
-    #[cfg(soft)]
+    #[cfg(feature = "soft-decode")]
     Soft(crate::soft::SoftDecoder),
 }
 
@@ -181,7 +178,7 @@ fn net_main(
             .spawn(move || writer_loop(writer, wrx, epoch))
             .expect("writer thread");
 
-        #[cfg(soft)]
+        #[cfg(feature = "soft-decode")]
         if let VideoSink::Soft(dec) = &mut sink {
             dec.reset();
         }
@@ -201,7 +198,7 @@ fn net_main(
                 }
                 HostMsg::Video { seq, width, height, keyframe, data } => match &mut sink {
                     VideoSink::Forward => NetEvent::Video { seq, width, height, keyframe, data },
-                    #[cfg(soft)]
+                    #[cfg(feature = "soft-decode")]
                     VideoSink::Soft(dec) => {
                         let ok = dec.decode(&data, keyframe);
                         let _ = wtx.send(ClientMsg::FrameAck { seq }.encode());
