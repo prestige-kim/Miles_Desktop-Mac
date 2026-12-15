@@ -330,6 +330,8 @@ pub struct Limiter {
     /// 최근 1분 동안의 실패 시각 (모든 주소)
     recent: std::collections::VecDeque<Instant>,
     locked_until: Option<Instant>,
+    /// 차단을 이미 활동 기록에 남긴 주소 (차단이 풀리면 지운다)
+    reported: std::collections::HashSet<IpAddr>,
 }
 
 /// 핸드셰이크를 막을지
@@ -359,6 +361,7 @@ impl Limiter {
             }
             Some(_) => {
                 self.per_ip.remove(&ip);
+                self.reported.remove(&ip);
                 Block::No
             }
             None => Block::No,
@@ -370,6 +373,8 @@ impl Limiter {
         // 오래된 기록은 정리 (주소가 계속 바뀌어도 표가 끝없이 커지지 않도록)
         if self.per_ip.len() > 256 {
             self.per_ip.retain(|_, (_, t)| now.duration_since(*t) < PER_IP_WINDOW);
+            let per_ip = &self.per_ip;
+            self.reported.retain(|ip| per_ip.contains_key(ip));
         }
         let e = self.per_ip.entry(ip).or_insert((0, now));
         e.0 += 1;
@@ -389,6 +394,13 @@ impl Limiter {
 
     pub fn success(&mut self, ip: IpAddr) {
         self.per_ip.remove(&ip);
+        self.reported.remove(&ip);
+    }
+
+    /// 주소별 차단을 활동 기록에 남길지: 차단될 때마다 처음 한 번만 true
+    /// (같은 주소가 계속 시도해도 활동 기록이 밀려나지 않도록)
+    pub fn should_report_ip_block(&mut self, ip: IpAddr) -> bool {
+        self.reported.insert(ip)
     }
 }
 
@@ -650,6 +662,31 @@ mod tests {
         assert_eq!(l.check(a, t0), Block::Ip);
         assert_eq!(l.check(ip("100.64.0.6"), t0), Block::No, "다른 주소는 영향 없음");
         assert_eq!(l.check(a, t0 + Duration::from_secs(61)), Block::No, "1분 뒤 풀림");
+    }
+
+    #[test]
+    fn ip_block_is_reported_once_per_block() {
+        let mut l = Limiter::default();
+        let t0 = Instant::now();
+        let a = ip("100.64.0.5");
+        for _ in 0..5 {
+            l.fail(a, t0);
+        }
+        assert_eq!(l.check(a, t0), Block::Ip);
+        assert!(l.should_report_ip_block(a), "첫 거부는 기록");
+        for _ in 0..10 {
+            assert_eq!(l.check(a, t0), Block::Ip);
+            assert!(!l.should_report_ip_block(a), "같은 차단 동안 다시 기록하지 않음");
+        }
+        assert!(l.should_report_ip_block(ip("100.64.0.6")), "다른 주소는 따로 기록");
+        // 차단이 풀린 뒤 다시 막히면 다시 한 번 기록
+        let t1 = t0 + Duration::from_secs(61);
+        assert_eq!(l.check(a, t1), Block::No);
+        for _ in 0..5 {
+            l.fail(a, t1);
+        }
+        assert_eq!(l.check(a, t1), Block::Ip);
+        assert!(l.should_report_ip_block(a));
     }
 
     #[test]

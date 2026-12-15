@@ -515,7 +515,14 @@ ctrl_as_command = false
                         security::Block::Global(left) => {
                             log!("전체 잠금 중 접속 거부: {} (남은 시간 {}초)", peer.ip(), left.as_secs())
                         }
-                        _ => hub.event("blocked", format!("차단 중인 주소의 접속 거부: {}", peer.ip())),
+                        // 주소별 차단도 차단마다 처음 한 번만 활동 기록에 남긴다
+                        _ => {
+                            if limiter.lock().unwrap().should_report_ip_block(peer.ip()) {
+                                hub.event("blocked", format!("차단 중인 주소의 접속 거부: {} (1분 동안)", peer.ip()))
+                            } else {
+                                log!("차단 중인 주소의 접속 거부: {}", peer.ip())
+                            }
+                        }
                     },
                     Err(HandshakeError::VersionMismatch { peer: v }) => {
                         hub.event("version", format!("버전 불일치로 거부: {} (클라이언트 v{v})", peer.ip()))
