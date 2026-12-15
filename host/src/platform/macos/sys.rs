@@ -73,6 +73,36 @@ impl Drop for KeepAwake {
     }
 }
 
+/// 상시 호스트 모드: 접속이 없을 때도 시스템이 유휴 잠자기에 들어가지 않게 한다
+/// (`caffeinate -i -w <호스트 pid>`). 화면은 꺼질 수 있다 (-d 를 쓰지 않음).
+/// 잠들면 Tailscale 도 멈춰서 밖에서 접속할 수 없기 때문.
+pub struct IdleSleepGuard(Child);
+
+impl IdleSleepGuard {
+    pub fn new() -> Option<IdleSleepGuard> {
+        Command::new("/usr/bin/caffeinate")
+            .args(["-i", "-w", &std::process::id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+            .map(IdleSleepGuard)
+    }
+
+    /// caffeinate 가 (누군가 종료해서) 끝났으면 false
+    pub fn alive(&mut self) -> bool {
+        matches!(self.0.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for IdleSleepGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// ~/Library/Application Support/Miles_Desktop
 pub fn default_state_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -169,4 +199,29 @@ pub fn trim_log(state_dir: &std::path::Path) {
         let _ = std::fs::write(state_dir.join("Miles_Desktop_Host.old.log"), &tail);
     }
     let _ = f.set_len(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 이 프로세스를 기다리는 caffeinate 가 PreventUserIdleSystemSleep 을 잡고 있는지
+    fn holds_idle_assertion(pid: u32) -> bool {
+        let out = Command::new("/usr/bin/pmset").args(["-g", "assertions"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let tag = format!("pid {pid}(caffeinate)");
+        text.lines().any(|l| l.contains(&tag) && l.contains("PreventUserIdleSystemSleep"))
+    }
+
+    #[test]
+    fn idle_sleep_guard_holds_and_releases() {
+        let mut g = IdleSleepGuard::new().expect("caffeinate 실행");
+        let cpid = g.0.id();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(g.alive());
+        assert!(holds_idle_assertion(cpid), "caffeinate(pid {cpid}) 의 잠자기 방지가 보이지 않음");
+        drop(g);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!holds_idle_assertion(cpid), "해제 후에도 잠자기 방지가 남아 있음");
+    }
 }

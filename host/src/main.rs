@@ -39,8 +39,15 @@ mod app {
     const DEFAULT_CONFIG: &str = r#"# Miles Desktop 호스트 설정
 # 수정 후 호스트를 다시 시작하면 적용됩니다.
 
-# 접속을 받을 주소:포트. 0.0.0.0 = 모든 네트워크(LAN, Tailscale 등)
-listen = 0.0.0.0:47800
+# 접속을 받을 주소:포트
+#   tailscale:47800  Tailscale 주소(100.x.y.z)에서만 받기 (권장. Tailscale 이 켜질 때까지 기다림)
+#   0.0.0.0:47800    모든 네트워크 (같은 공유기의 다른 기기도 접속 시도 가능)
+listen = tailscale:47800
+
+# 잠자기 방지
+#   always   공유가 켜져 있는 동안 Mac 이 잠들지 않게 한다 (화면은 꺼질 수 있음). 상시 켜 둔 Mac 용
+#   session  누가 접속해 있는 동안만 (원래 동작)
+keep_awake = always
 
 # 접속 키 (클라이언트 설정과 똑같아야 함). 바꾸려면 Miles_Desktop_Host --new-key
 key = "__KEY__"
@@ -68,8 +75,8 @@ clipboard = true
 # 응답(ACK) 대기 중 허용할 최대 프레임 수. 지연이 크면 늘리고, 끊김이 많으면 줄이세요.
 max_inflight = 3
 
-# (macOS 호스트 전용) 접속한 기기의 Ctrl 을 Mac 의 Command 로 보냅니다 (Windows 습관대로 Ctrl+C 복사).
-# false 면 자리 그대로: Ctrl → Control, Win → Command, Alt → Option
+# 접속한 기기의 Ctrl 을 이 Mac 의 Command 로 보냅니다.
+# false 면 자리 그대로: Ctrl → Control, ⌘ → Command, Option → Option (Mac 끼리는 false 권장)
 ctrl_as_command = false
 "#;
 
@@ -254,6 +261,8 @@ ctrl_as_command = false
         }
         let psk = secure::derive_psk(&key);
 
+        // always(기본): 공유가 켜져 있는 동안 잠자기 방지 / session: 접속 중에만
+        let keep_awake_always = !cfg.string_or("keep_awake", "always").eq_ignore_ascii_case("session");
         let mut listen = cfg.string_or("listen", "0.0.0.0:47800");
         if let Some(i) = args.iter().position(|a| a == "--port") {
             if let Some(p) = args.get(i + 1) {
@@ -323,6 +332,7 @@ ctrl_as_command = false
         let mut disabled: Option<bool> = None;
         let mut last_check = Instant::now() - Duration::from_secs(1);
         let mut bind_error_logged = false;
+        let mut awake: Option<sys::IdleSleepGuard> = None;
         loop {
             if last_check.elapsed() >= Duration::from_millis(400) {
                 last_check = Instant::now();
@@ -336,6 +346,18 @@ ctrl_as_command = false
                         hub.set_note("");
                         hub.event("off", "꺼짐: 접속을 받지 않습니다".into());
                     }
+                }
+                // 상시 호스트 모드: 공유가 켜져 있는 동안 잠자기 방지 (caffeinate 가 끝나 있으면 다시 띄움)
+                if keep_awake_always && disabled == Some(false) {
+                    if !awake.as_mut().is_some_and(|g| g.alive()) {
+                        let first = awake.is_none();
+                        awake = sys::IdleSleepGuard::new();
+                        if first && awake.is_some() {
+                            hub.event("on", "잠자기 방지: 공유가 켜져 있는 동안 Mac 이 잠들지 않습니다".into());
+                        }
+                    }
+                } else {
+                    awake = None;
                 }
             }
             if disabled == Some(true) {
