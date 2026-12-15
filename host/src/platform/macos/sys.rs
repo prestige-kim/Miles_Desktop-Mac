@@ -30,6 +30,33 @@ pub fn init_process() {
         // 프로세스가 끝날 때까지 유지
         std::mem::forget(token);
     });
+    hide_from_dock();
+}
+
+/// NSApplicationActivationPolicyProhibited: Dock 아이콘도 메뉴도 없고 ⌘Tab 에도 나오지 않는 앱
+const ACTIVATION_POLICY_PROHIBITED: isize = 2;
+
+/// 호스트는 앱 번들 안에 있어서, 화면 캡처·클립보드·입력을 쓰기 시작하면 macOS 가 일반 앱으로 등록해
+/// Dock 에 'Miles Desktop' 아이콘이 하나 더 생긴다. 그 아이콘에서 종료하면 호스트가 정상 종료로 끝나
+/// LaunchAgent 가 다시 띄우지 않으므로, 처음부터 백그라운드 앱으로 알린다.
+pub fn hide_from_dock() {
+    autoreleasepool(|_| {
+        let Some(cls) = AnyClass::get(c"NSApplication") else { return };
+        let app: Option<Retained<AnyObject>> = unsafe { msg_send![cls, sharedApplication] };
+        if let Some(app) = app {
+            let _: bool = unsafe { msg_send![&app, setActivationPolicy: ACTIVATION_POLICY_PROHIBITED] };
+        }
+    });
+}
+
+/// 이 프로세스의 현재 활성화 정책 (NSRunningApplication 기준)
+#[cfg(test)]
+fn activation_policy() -> Option<isize> {
+    autoreleasepool(|_| {
+        let cls = AnyClass::get(c"NSRunningApplication")?;
+        let me: Option<Retained<AnyObject>> = unsafe { msg_send![cls, currentApplication] };
+        me.map(|me| unsafe { msg_send![&me, activationPolicy] })
+    })
 }
 
 /// 현재 스레드를 사용자 상호작용 우선순위로 (입력 주입, 영상 스레드)
@@ -191,6 +218,12 @@ pub fn trim_log(state_dir: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_stays_out_of_the_dock() {
+        hide_from_dock();
+        assert_eq!(activation_policy(), Some(ACTIVATION_POLICY_PROHIBITED));
+    }
 
     /// 이 프로세스를 기다리는 caffeinate 가 PreventUserIdleSystemSleep 을 잡고 있는지
     fn holds_idle_assertion(pid: u32) -> bool {
