@@ -592,7 +592,8 @@ impl ApplicationHandler<NetEvent> for App {
             }
             NetEvent::Disconnected(reason) => {
                 self.connected = false;
-                self.log_state(format!("연결 끊김: {reason}"));
+                // reason 은 이미 "연결 끊김: …", "연결 실패: …" 처럼 번역된 전체 문장
+                self.log_state(reason.clone());
                 self.status = reason;
                 self.rtt = None;
             }
