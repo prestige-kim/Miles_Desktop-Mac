@@ -50,7 +50,7 @@ pub struct Mapping {
 
 impl Mapping {
     /// 프레임 좌표 → 가상 데스크톱 좌표 (캡처 픽셀 단위)
-    pub fn to_desktop(&self, x: u16, y: u16) -> (i32, i32) {
+    pub fn to_desktop(self, x: u16, y: u16) -> (i32, i32) {
         let s = self.scale as i64;
         let mw = (self.monitor.width()).max(1) as i64;
         let mh = (self.monitor.height()).max(1) as i64;

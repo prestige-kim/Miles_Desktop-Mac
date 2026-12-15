@@ -528,7 +528,7 @@ fn spawn_poller(client: Arc<Client>, proxy: EventLoopProxy<UserEvent>, wake: mps
         loop {
             // 최소화 중에는 3초마다, Tailscale 기기 목록은 12초마다만 (창을 다시 열면 바로 갱신)
             let hidden = MINIMIZED.load(Ordering::Relaxed);
-            if tick % 4 == 0 {
+            if tick.is_multiple_of(4) {
                 ts = tailscale();
             }
             tick = tick.wrapping_add(1);

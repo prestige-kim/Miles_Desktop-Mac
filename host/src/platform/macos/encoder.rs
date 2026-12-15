@@ -347,7 +347,7 @@ impl Vt {
                 let dst = std::slice::from_raw_parts_mut(uv_base.add(row * uv_pitch), w);
                 let u = &img.u[row * cw..row * cw + cw];
                 let v = &img.v[row * cw..row * cw + cw];
-                for ((d, &u), &v) in dst.chunks_exact_mut(2).zip(u).zip(v) {
+                for ((d, &u), &v) in dst.as_chunks_mut::<2>().0.iter_mut().zip(u).zip(v) {
                     d[0] = u;
                     d[1] = v;
                 }

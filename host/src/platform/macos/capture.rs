@@ -427,7 +427,7 @@ unsafe fn current_cursor(scale: f64) -> Option<CursorImage> {
     CGContextDrawImage(ctx, rect, cg.0);
     CGContextRelease(ctx);
     // 미리 곱해진 알파 → 일반 알파
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a > 0 && a < 255 {
             for c in &mut px[..3] {
