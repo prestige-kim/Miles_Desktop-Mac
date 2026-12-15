@@ -764,12 +764,13 @@ mod tests {
         let by = |n: &str| d.iter().find(|x| x["name"] == n).unwrap().clone();
         let air = by("mac-air");
         assert_eq!((air["ip"].as_str(), air["online"].as_bool(), air["direct"].as_bool()), (Some("100.92.10.2"), Some(true), Some(true)));
-        assert_eq!(by("iphone")["online"], false);
+        // 지연 연결(0.85 기본값)이 켜져 있으면 연결 안 된 기기는 켜져 있는지 '모름'
+        assert!(by("iphone")["online"].is_null());
         assert_eq!(by("lab-server")["direct"], false);
         assert!(by("lab-server")["relay"].as_str().unwrap().contains("relay.netbird.io"));
-        // 지연 연결 모드면 연결 안 된 기기는 '모름'
-        let v = netbird_json(Ok(status(|s| s.lazy_connection = true)));
-        assert!(v["devices"].as_array().unwrap().iter().any(|x| x["name"] == "iphone" && x["online"].is_null()));
+        // 지연 연결을 끄면 연결 안 된 기기는 오프라인
+        let v = netbird_json(Ok(status(|s| s.lazy_connection = false)));
+        assert!(v["devices"].as_array().unwrap().iter().any(|x| x["name"] == "iphone" && x["online"] == false));
     }
 
     #[test]

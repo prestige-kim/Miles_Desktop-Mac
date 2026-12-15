@@ -6,63 +6,119 @@
       {
         "fqdn": "mac-air.netbird.cloud",
         "netbirdIp": "100.92.10.2",
+        "netbirdIpv6": "fd00:1234::2",
         "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "status": "Connected",
         "lastStatusUpdate": "2026-12-16T09:12:03.123456+09:00",
         "connectionType": "P2P",
-        "iceCandidateType": {"local": "host", "remote": "srflx"},
-        "iceCandidateEndpoint": {"local": "192.168.0.10:51820", "remote": "203.0.113.7:51820"},
+        "iceCandidateType": {
+          "local": "host",
+          "remote": "srflx"
+        },
+        "iceCandidateEndpoint": {
+          "local": "192.168.0.10:51820",
+          "remote": "203.0.113.7:51820"
+        },
         "relayAddress": "",
-        "lastWireguardHandshake": "2026-12-16T09:12:05.000000+09:00",
+        "lastWireguardHandshake": "2026-12-16T09:12:05+09:00",
         "transferReceived": 18232,
         "transferSent": 20120,
         "latency": 12000000,
         "quantumResistance": false,
-        "networks": []
+        "networks": null
       },
       {
         "fqdn": "iphone.netbird.cloud",
         "netbirdIp": "100.92.10.3",
+        "netbirdIpv6": "fd00:1234::3",
         "publicKey": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
         "status": "Idle",
-        "lastStatusUpdate": "2026-12-15T21:40:00.000000+09:00",
+        "lastStatusUpdate": "0001-01-01T08:27:52+08:27",
         "connectionType": "-",
-        "iceCandidateType": {"local": "", "remote": ""},
-        "iceCandidateEndpoint": {"local": "", "remote": ""},
+        "iceCandidateType": {
+          "local": "",
+          "remote": ""
+        },
+        "iceCandidateEndpoint": {
+          "local": "",
+          "remote": ""
+        },
         "relayAddress": "",
         "lastWireguardHandshake": "0001-01-01T00:00:00Z",
         "transferReceived": 0,
         "transferSent": 0,
         "latency": 0,
         "quantumResistance": false,
-        "networks": []
+        "networks": null
       },
       {
         "fqdn": "lab-server.netbird.cloud",
         "netbirdIp": "100.92.10.4",
+        "netbirdIpv6": "fd00:1234::4",
         "publicKey": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=",
         "status": "Connected",
-        "lastStatusUpdate": "2026-12-16T09:10:00.000000+09:00",
+        "lastStatusUpdate": "2026-12-16T09:10:00+09:00",
         "connectionType": "Relayed",
-        "iceCandidateType": {"local": "", "remote": ""},
-        "iceCandidateEndpoint": {"local": "", "remote": ""},
-        "relayAddress": "rels://streamline-jp-tyo1.relay.netbird.io:443",
-        "lastWireguardHandshake": "2026-12-16T09:10:02.000000+09:00",
+        "iceCandidateType": {
+          "local": "",
+          "remote": ""
+        },
+        "iceCandidateEndpoint": {
+          "local": "",
+          "remote": ""
+        },
+        "relayAddress": "rels://streamline-vl-icn-0.relay.netbird.io:443",
+        "lastWireguardHandshake": "2026-12-16T09:10:02+09:00",
         "transferReceived": 512,
         "transferSent": 640,
         "latency": 0,
         "quantumResistance": false,
-        "networks": []
+        "networks": null
       }
     ]
   },
   "cliVersion": "0.85.1",
   "daemonVersion": "0.85.1",
   "daemonStatus": "Connected",
-  "management": {"url": "https://api.netbird.io:443", "connected": true, "error": ""},
-  "signal": {"url": "https://signal.netbird.io:443", "connected": true, "error": ""},
-  "relays": {"total": 1, "available": 1, "details": [{"uri": "rels://streamline-jp-tyo1.relay.netbird.io:443", "available": true, "error": ""}]},
+  "management": {
+    "url": "https://api.netbird.io:443",
+    "connected": true,
+    "error": ""
+  },
+  "signal": {
+    "url": "https://signal.netbird.io:443",
+    "connected": true,
+    "error": ""
+  },
+  "relays": {
+    "total": 4,
+    "available": 4,
+    "details": [
+      {
+        "uri": "stun:stun.netbird.io:443",
+        "available": true,
+        "error": ""
+      },
+      {
+        "uri": "stun:stun.netbird.io:5555",
+        "available": true,
+        "error": ""
+      },
+      {
+        "uri": "turns:turn.netbird.io:443?transport=tcp",
+        "available": true,
+        "error": ""
+      },
+      {
+        "uri": "rels://streamline-vl-icn-0.relay.netbird.io:443",
+        "available": true,
+        "error": "",
+        "transport": "ws"
+      }
+    ]
+  },
   "netbirdIp": "100.92.10.1/16",
+  "netbirdIpv6": "fd00:1234::1/64",
   "publicKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=",
   "usesKernelInterface": false,
   "wireguardPort": 51820,
@@ -71,11 +127,49 @@
   "quantumResistancePermissive": false,
   "mlkemEnabled": false,
   "mlkemStrict": false,
-  "networks": [],
+  "networks": null,
   "dnsServers": [],
-  "events": [],
-  "lazyConnectionEnabled": false,
+  "events": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "severity": "INFO",
+      "category": "SYSTEM",
+      "message": "daemon config changed (source=up_rpc)",
+      "userMessage": "",
+      "timestamp": "2026-12-15T15:33:11.202293Z",
+      "metadata": {
+        "source": "up_rpc",
+        "type": "config_changed"
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "severity": "INFO",
+      "category": "SYSTEM",
+      "message": "Network map updated",
+      "userMessage": "",
+      "timestamp": "2026-12-15T15:33:13.651693Z",
+      "metadata": null
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "severity": "INFO",
+      "category": "SYSTEM",
+      "message": "Network map updated",
+      "userMessage": "",
+      "timestamp": "2026-12-15T15:34:56.371979Z",
+      "metadata": null
+    }
+  ],
+  "lazyConnectionEnabled": true,
   "profileName": "default",
-  "sshServer": {"enabled": false, "sessions": []},
-  "vncServer": {"enabled": false, "sessions": []}
+  "sshServer": {
+    "enabled": false,
+    "sessions": []
+  },
+  "vncServer": {
+    "enabled": false,
+    "sessions": []
+  },
+  "sessionExpiresAt": "2026-12-17T00:00:00Z"
 }

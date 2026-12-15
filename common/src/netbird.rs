@@ -151,7 +151,8 @@ pub fn status() -> Result<Status, StatusError> {
 mod tests {
     use super::*;
 
-    /// NetBird 0.85 `OutputOverview` 구조 그대로의 출력 (주소·키는 가짜)
+    /// 실제 `netbird status --json`(0.85.1, macOS) 출력에서 기기·주소·키만 가짜로 바꾼 것.
+    /// 지연 연결은 0.85.1 의 기본값대로 켜져 있다 (lazyConnectionEnabled = true)
     pub const STATUS_JSON: &str = include_str!("testdata/netbird-status.json");
 
     fn ip(s: &str) -> IpAddr {
@@ -172,6 +173,7 @@ mod tests {
         assert_eq!(s.ip, Some("100.92.10.1".parse().unwrap()), "netbirdIp 의 /16 은 뗀다");
         assert_eq!(s.name, "mac-pro");
         assert_eq!(s.listen_ip(), Some(ip("100.92.10.1")));
+        assert!(s.lazy_connection);
         assert_eq!(s.peers.len(), 3);
         let air = &s.peers[0];
         assert_eq!((air.name.as_str(), air.ip), ("mac-air", Some("100.92.10.2".parse().unwrap())));
