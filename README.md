@@ -46,6 +46,14 @@ macOS는 화면 녹화와 손쉬운 사용 권한을 앱의 **서명**에 묶어
 로컬 서명에서 인증서 서명으로 처음 바꿀 때는 서명이 바뀌는 것이므로 권한을 한 번 더 줘야 합니다. 그다음부터는 유지됩니다.
 이 서명은 이 Mac에서 쓰기 위한 것입니다. 다른 사람에게 배포할 때 필요한 Developer ID 서명이나 공증(notarization)과는 다릅니다.
 
+인증서를 만들거나 쓸 때 자주 막히는 곳:
+
+- **`+`를 눌렀는데 "You already have a current Development certificate"**: 무료 계정은 Apple Development 인증서를 동시에 두 개까지만 가집니다. Manage Certificates에 회색으로 "Not in Keychain"이라고 보이는 인증서는 다른 Mac에서 만든 것이라 개인 키가 그 Mac에만 있습니다. 그 Mac의 **키체인 접근** → 로그인 → 내 인증서에서 인증서를 `.p12`로 내보내 이 Mac으로 옮기거나, 쓰지 않는 인증서를 철회(Revoke)하고 새로 만드세요.
+- **키체인 접근 앱이 안 보임**: 최신 macOS에서는 Spotlight가 **암호** 앱을 엽니다. 키체인 접근은 `open "/System/Library/CoreServices/Applications/Keychain Access.app"`으로 엽니다.
+- **`.p12`를 열었더니 OSStatus -26276**: 왼쪽에서 iCloud 키체인이 선택된 상태였습니다. **로그인**을 고른 뒤 파일 → 항목 가져오기로 다시 가져오세요.
+- **"인증서를 신뢰하지 않음", `0 valid identities found`**: 중간 인증서 Apple WWDR **G3**가 없는 경우입니다(예전 WWDR은 2023년에 만료). [Apple PKI](https://www.apple.com/certificateauthority/)에서 *Worldwide Developer Relations - G3*를 받아 더블클릭해 로그인 키체인에 넣으세요. 신뢰 설정을 "항상 신뢰"로 바꿀 필요는 없습니다.
+- `SIGN_IDENTITY`에는 인증서 이름 대신 `security find-identity`가 보여 주는 40자리 SHA-1 값을 넣어도 됩니다.
+
 ## 호스트 Mac 설정 (항상 켜 두는 쪽)
 
 1. 대시보드에서 **이 기기 공유**를 켭니다.
