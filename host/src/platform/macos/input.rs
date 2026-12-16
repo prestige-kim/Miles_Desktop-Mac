@@ -329,6 +329,25 @@ fn double_click_interval() -> Duration {
     Duration::from_secs_f64(secs.clamp(0.15, 2.0))
 }
 
+/// 클라이언트의 입력 소스(한글/ABC)를 따라간다. 바뀔 때만 오므로 매번 활동 기록에 남긴다
+fn follow_input_source(ascii: bool) {
+    let want = if ascii { "ABC" } else { "한글" };
+    let before = miles_common::input_source::current_is_ascii();
+    let changed = miles_common::input_source::select(ascii);
+    let after = miles_common::input_source::current_is_ascii();
+    let result = if after == Some(ascii) {
+        if changed { "바꿈" } else { "이미 같음" }
+    } else {
+        "바꾸지 못함"
+    };
+    let name = |a: Option<bool>| match a {
+        Some(true) => "ABC",
+        Some(false) => "한글",
+        None => "알 수 없음",
+    };
+    miles_common::log!("입력 소스: 클라이언트가 {want}(으)로 → {result} (이전 {}, 지금 {})", name(before), name(after));
+}
+
 impl Injector {
     fn flags(&self) -> u64 {
         let mut f = FLAG_NONCOALESCED;
@@ -453,12 +472,8 @@ impl Injector {
             // 한/영 → Control+Space (시스템 설정 → 키보드 → 단축키 → 입력 소스 의 '이전 입력 소스 선택')
             0x15 if down => self.tap(VK_CONTROL, VK_SPACE),
             // 클라이언트 Mac 의 입력 소스가 바뀜 → 이 Mac 도 같은 쪽(한글/ABC)으로
-            miles_common::input_source::VK_IME_ON if down => {
-                miles_common::input_source::select(false);
-            }
-            miles_common::input_source::VK_IME_OFF if down => {
-                miles_common::input_source::select(true);
-            }
+            miles_common::input_source::VK_IME_ON if down => follow_input_source(false),
+            miles_common::input_source::VK_IME_OFF if down => follow_input_source(true),
             // 한자 → Option+Return (macOS 한국어 입력기의 한자 변환)
             0x19 if down => self.tap(VK_OPTION, VK_RETURN),
             0xAD => self.post_media(Media::Mute, down),
