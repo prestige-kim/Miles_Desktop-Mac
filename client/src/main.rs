@@ -24,7 +24,7 @@ mod net;
 mod soft;
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use miles_common::config::Config;
 use winit::event_loop::EventLoop;
@@ -96,7 +96,7 @@ fn prompt(label: &str) -> String {
     line.trim().to_string()
 }
 
-fn run_setup(path: &PathBuf) -> bool {
+fn run_setup(path: &Path) -> bool {
     println!("Miles Desktop 클라이언트 설정");
     println!("(원격 컴퓨터의 Miles Desktop 대시보드에 주소와 접속 키가 표시됩니다)\n");
     let host = prompt("원격 컴퓨터 주소 (예: 100.101.102.103): ");
@@ -109,13 +109,9 @@ fn run_setup(path: &PathBuf) -> bool {
         let _ = std::fs::create_dir_all(dir);
     }
     let text = CONFIG_TEMPLATE.replace("__HOST__", &host).replace("__KEY__", &key);
-    match std::fs::write(path, text) {
+    // 접속 키가 들어 있으므로 처음부터 0600 으로 쓴다 (잠깐이라도 다른 사용자가 읽을 수 있는 순간이 없게)
+    match miles_common::private_file::write_private(path, text.as_bytes()) {
         Ok(()) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            }
             println!("\n저장했습니다: {}", path.display());
             true
         }

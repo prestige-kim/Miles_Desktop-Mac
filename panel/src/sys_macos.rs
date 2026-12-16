@@ -196,9 +196,3 @@ pub fn start_host(paths: &Paths) {
 }
 
 pub fn prepare_client(_cmd: &mut Command) {}
-
-/// 저장된 접속 키 파일은 나만 읽을 수 있게
-pub fn restrict_file(p: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
-}

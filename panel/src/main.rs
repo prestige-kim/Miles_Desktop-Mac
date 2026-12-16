@@ -291,9 +291,8 @@ fn store_saved(paths: &Paths, list: &[Saved]) {
     let v: Vec<Value> = list.iter().map(|s| json!({ "host": s.host, "name": s.name, "key": s.key })).collect();
     let _ = std::fs::create_dir_all(&paths.state_dir);
     let p = paths.devices();
-    if std::fs::write(&p, serde_json::to_vec_pretty(&v).unwrap_or_default()).is_ok() {
-        sys::restrict_file(&p);
-    }
+    // 접속 키가 들어 있으므로 처음부터 0600 으로 쓴다
+    let _ = miles_common::private_file::write_private(&p, &serde_json::to_vec_pretty(&v).unwrap_or_default());
 }
 
 /// 열려 있는 연결 창
