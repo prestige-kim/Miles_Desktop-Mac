@@ -593,13 +593,16 @@ impl ApplicationHandler<NetEvent> for App {
                 self.fit_window_once(width as u32, height as u32);
                 self.log_state(format!("원격 화면 {width}x{height} (모니터 {}/{monitor_count})", monitor + 1));
                 if first {
-                    // 연결 직후 클립보드/Caps Lock 상태를 한 번 맞춤
-                    self.clip_change = -1;
+                    // 연결 직후 Caps Lock 상태를 한 번 맞춤.
+                    // 클립보드는 연결 전에 복사해 둔 내용을 보내지 않고, 연결된 뒤에 복사한 것부터 보낸다
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.clip_change = crate::mac::sys::pasteboard_change_count();
+                    }
                     self.caps = None;
                     self.ascii = None;
                     if self.focused {
                         self.sync_caps_lock();
-                        self.poll_clipboard();
                     }
                 }
             }
