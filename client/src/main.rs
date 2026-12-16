@@ -15,6 +15,7 @@
 compile_error!("이 포크는 macOS 전용입니다.");
 
 mod app;
+mod capture;
 mod i18n;
 mod keymap;
 #[cfg(target_os = "macos")]
@@ -61,6 +62,12 @@ clipboard = true
 
 # 시작할 때 전체 화면
 fullscreen = false
+
+# 시스템 단축키(⌘Tab, ⌘Space, Ctrl+←/→, Ctrl+↑, ⌘⇧3/4, 미션 컨트롤·Spotlight 키)
+#   fullscreen = 원격 창이 전체 화면이고 앞에 있을 때 원격 Mac 으로 보냄 (손쉬운 사용 권한 필요)
+#   off        = 늘 이 Mac 이 처리
+# 트랙패드 3·4손가락 제스처는 설정과 상관없이 늘 이 Mac 이 처리합니다 (전체 화면에서 빠져나오는 길)
+system_shortcuts = fullscreen
 "#;
 
 
@@ -192,6 +199,7 @@ fn main() {
         view_only: args.iter().any(|a| a == "--view-only"),
         soft: args.iter().any(|a| a == "--soft"),
         fullscreen: args.iter().any(|a| a == "--fullscreen") || cfg.bool_or("fullscreen", false),
+        system_shortcuts: capture::SystemShortcuts::parse(&cfg.string_or("system_shortcuts", "fullscreen")),
         name: arg_value(&args, "--name").unwrap_or_default(),
         exit_on_fatal: args.iter().any(|a| a == "--exit-on-fatal"),
         stats: args.iter().any(|a| a == "--stats"),

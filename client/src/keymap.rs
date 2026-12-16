@@ -35,6 +35,8 @@ pub enum Mapped {
     Vk(u16),
     /// Windows 키: 다른 키와 함께 눌릴 때만 전송 (⌘+Space 등 맥 단축키 오작동 방지)
     LazyWin(u16),
+    /// 입력 소스 전환 (🌐 키, 전체 화면에서 Ctrl+Space): 내 Mac 을 바꾸고 원격은 따라오게 한다 (app.rs)
+    InputSource,
     Ignore,
 }
 
@@ -63,6 +65,20 @@ pub fn map_key(code: KeyCode, o: &KeyOptions) -> Mapped {
             Some((sc, ext)) => Mapped::Scan(sc, ext),
             None => Mapped::Ignore,
         },
+    }
+}
+
+/// winit 이 이름을 붙이지 않는 macOS 키 (kVK 값). 평소에는 macOS 가 먼저 가져가서 오지 않고,
+/// 전체 화면에서 시스템 단축키를 원격으로 보낼 때만 이 창으로 온다 (capture.rs).
+pub fn map_native(mac_keycode: u32) -> Mapped {
+    use miles_common::proto::mac_vk;
+    match mac_keycode {
+        0xA0 => Mapped::Vk(mac_vk::MISSION_CONTROL),
+        // Spotlight 키: 키보드에 따라 0x81 또는 0xB1 로 온다
+        0x81 | 0xB1 => Mapped::Vk(mac_vk::SPOTLIGHT),
+        // 🌐 키 ('입력 소스 변경'으로 설정했을 때)
+        0xB3 => Mapped::InputSource,
+        _ => Mapped::Ignore,
     }
 }
 
@@ -225,6 +241,24 @@ mod tests {
         assert_eq!(map_key(KeyCode::SuperLeft, &ctrl), Mapped::Scan(0x1D, false));
         assert_eq!(map_key(KeyCode::SuperRight, &ctrl), Mapped::Scan(0x1D, true));
         assert_eq!(map_key(KeyCode::AltRight, &ctrl), Mapped::Vk(VK_HANJA));
+    }
+
+    #[test]
+    fn mac_special_keys() {
+        use miles_common::proto::mac_vk;
+        assert_eq!(map_native(0xA0), Mapped::Vk(mac_vk::MISSION_CONTROL));
+        assert_eq!(map_native(0xB1), Mapped::Vk(mac_vk::SPOTLIGHT));
+        assert_eq!(map_native(0x81), Mapped::Vk(mac_vk::SPOTLIGHT));
+        assert_eq!(map_native(0xB3), Mapped::InputSource);
+        // 받아쓰기(0xB0), 방해 금지(0xB2) 등 나머지는 보내지 않는다
+        for k in [0x00, 0x3F, 0x83, 0xB0, 0xB2, 0xFFFF] {
+            assert_eq!(map_native(k), Mapped::Ignore, "{k:#x}");
+        }
+        // Windows 가상 키(한/영, 한자, 입력 소스, 미디어)와 겹치지 않는다
+        for vk in [VK_HANGUL, VK_HANJA, 0x16, 0x1A, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB3] {
+            assert_ne!(vk, mac_vk::MISSION_CONTROL);
+            assert_ne!(vk, mac_vk::SPOTLIGHT);
+        }
     }
 
     #[test]

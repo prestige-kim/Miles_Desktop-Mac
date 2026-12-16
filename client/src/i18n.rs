@@ -187,6 +187,23 @@ pub fn host_live() -> String {
     )
 }
 
+/// 전체 화면에서 ⌘Tab 등을 원격으로 보내려 했지만 손쉬운 사용 권한이 없음
+pub fn shortcuts_need_permission() -> String {
+    tr(
+        [
+            "⌘Tab·⌘Space 를 원격으로 보내려면 손쉬운 사용 권한이 필요합니다",
+            "要将 ⌘Tab、⌘Space 发送到远程，需要辅助功能权限",
+            "⌘Tab・⌘Space をリモートに送るにはアクセシビリティの許可が必要です",
+            "Allow Accessibility to send ⌘Tab and ⌘Space to the remote Mac",
+            "Чтобы отправлять ⌘Tab и ⌘Space на удалённый Mac, нужен доступ к Универсальному доступу",
+            "Para enviar ⌘Tab y ⌘Space al Mac remoto, permita la accesibilidad",
+            "Zum Senden von ⌘Tab und ⌘Space an den entfernten Mac ist die Bedienungshilfen-Berechtigung nötig",
+            "Autorisez l'accessibilité pour envoyer ⌘Tab et ⌘Space au Mac distant",
+        ],
+        &[],
+    )
+}
+
 pub fn addr_not_found() -> String {
     tr(
         [

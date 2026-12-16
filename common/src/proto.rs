@@ -12,6 +12,15 @@ pub mod button {
     pub const FORWARD: u8 = 4; // X2
 }
 
+/// `VirtualKey` 로 보내는 Mac 전용 키. Windows 가상 키코드에서 비어 있는 값을 쓴다
+/// (예전 호스트는 모르는 값이라 무시한다).
+pub mod mac_vk {
+    /// 미션 컨트롤 키 (F3 자리)
+    pub const MISSION_CONTROL: u16 = 0x97;
+    /// Spotlight 키 (F4 자리, Apple 실리콘 Mac 키보드)
+    pub const SPOTLIGHT: u16 = 0x98;
+}
+
 /// 클라이언트 → 호스트
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientMsg {

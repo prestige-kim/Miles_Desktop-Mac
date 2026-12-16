@@ -329,6 +329,71 @@ fn double_click_interval() -> Duration {
     Duration::from_secs_f64(secs.clamp(0.15, 2.0))
 }
 
+/// 미션 컨트롤 열기/닫기. 미션 컨트롤 키(kVK 0xA0)를 흉내 내는 것보다 확실하고,
+/// Ctrl+↑ 처럼 사용자가 바꿀 수 있는 단축키에 기대지 않는다.
+fn open_mission_control() {
+    match std::process::Command::new("/usr/bin/open").args(["-b", "com.apple.exposelauncher"]).spawn() {
+        // open 은 바로 끝난다: 좀비 프로세스가 남지 않게 기다려 준다
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => miles_common::log!("미션 컨트롤을 열지 못했습니다: {e}"),
+    }
+}
+
+/// 이 Mac 의 Spotlight 단축키 (시스템 설정 → 키보드 → 키보드 단축키 → Spotlight).
+/// 바꾼 적이 없으면 com.apple.symbolichotkeys 에 항목이 없고 기본값 ⌘Space 다.
+fn spotlight_shortcut() -> Option<(u16, Vec<u16>)> {
+    autoreleasepool(|_| {
+        let entry = symbolic_hotkey_entry("64");
+        spotlight_combo(entry)
+    })
+}
+
+/// symbolic hotkey 한 항목: (켜짐, 키코드, 수정 키 마스크). 항목이 없으면 None
+fn symbolic_hotkey_entry(id: &str) -> Option<(bool, i64, i64)> {
+    use objc2::rc::Retained;
+    use objc2_foundation::NSString;
+    let get = |dict: &AnyObject, key: &str| -> Option<Retained<AnyObject>> {
+        let k = NSString::from_str(key);
+        unsafe { msg_send![dict, objectForKey: &*k] }
+    };
+    let defaults: Option<Retained<AnyObject>> = unsafe { msg_send![AnyClass::get(c"NSUserDefaults")?, standardUserDefaults] };
+    let name = NSString::from_str("com.apple.symbolichotkeys");
+    let domain: Option<Retained<AnyObject>> = unsafe { msg_send![&*defaults?, persistentDomainForName: &*name] };
+    let entry = get(&*get(&*domain?, "AppleSymbolicHotKeys")?, id)?;
+    let enabled = get(&entry, "enabled").map(|n| unsafe { msg_send![&*n, boolValue] }).unwrap_or(true);
+    let params = get(&*get(&entry, "value")?, "parameters")?;
+    let count: usize = unsafe { msg_send![&*params, count] };
+    if count < 3 {
+        return Some((enabled, -1, 0));
+    }
+    let at = |i: usize| -> i64 {
+        let n: Retained<AnyObject> = unsafe { msg_send![&*params, objectAtIndex: i] };
+        unsafe { msg_send![&*n, longLongValue] }
+    };
+    Some((enabled, at(1), at(2)))
+}
+
+/// Spotlight 항목 → (kVK, 함께 누를 수정 키). 꺼져 있거나 알 수 없는 키면 None
+fn spotlight_combo(entry: Option<(bool, i64, i64)>) -> Option<(u16, Vec<u16>)> {
+    let Some((enabled, keycode, mask)) = entry else {
+        return Some((VK_SPACE, vec![VK_COMMAND]));
+    };
+    if !enabled || !(0..0x7F).contains(&keycode) {
+        return None;
+    }
+    let mut mods = Vec::new();
+    for (bit, vk) in [(FLAG_CONTROL, VK_CONTROL), (FLAG_OPTION, VK_OPTION), (FLAG_SHIFT, VK_SHIFT), (FLAG_COMMAND, VK_COMMAND)] {
+        if mask as u64 & bit != 0 {
+            mods.push(vk);
+        }
+    }
+    Some((keycode as u16, mods))
+}
+
 /// 클라이언트의 입력 소스(한글/ABC)를 따라간다. 바뀔 때만 오므로 매번 활동 기록에 남긴다
 fn follow_input_source(ascii: bool) {
     let want = if ascii { "ABC" } else { "한글" };
@@ -413,6 +478,27 @@ impl Injector {
         }
     }
 
+    /// 수정 키 여러 개와 함께 한 번 누르기 (이미 눌려 있는 수정 키는 그대로 둔다)
+    fn tap_combo(&mut self, modifiers: &[u16], vk: u16) {
+        let pressed: Vec<u16> = modifiers.iter().copied().filter(|m| !self.mods.contains(m)).collect();
+        for m in &pressed {
+            self.post_key(*m, true);
+        }
+        self.post_key(vk, true);
+        self.post_key(vk, false);
+        for m in pressed.iter().rev() {
+            self.post_key(*m, false);
+        }
+    }
+
+    /// 이 Mac 에 설정된 Spotlight 단축키를 누른다 (기본 ⌘Space. 한/영 전환에 ⌘Space 를 쓰려고 바꿨을 수 있다)
+    fn open_spotlight(&mut self) {
+        match spotlight_shortcut() {
+            Some((vk, mods)) => self.tap_combo(&mods, vk),
+            None => miles_common::log!("Spotlight 키: 이 Mac 의 Spotlight 단축키가 꺼져 있어 열지 못했습니다"),
+        }
+    }
+
     fn post_media(&mut self, m: Media, down: bool) {
         if down {
             self.media.insert(m as u8);
@@ -463,11 +549,13 @@ impl Injector {
     }
 
     pub fn virtual_key(&mut self, vk: u16, down: bool) {
-        if down {
-            self.vks.insert(vk);
+        // 처음 누른 것인지 (키를 누르고 있으면 클라이언트가 같은 키를 되풀이해 보낸다)
+        let fresh = if down {
+            self.vks.insert(vk)
         } else {
             self.vks.remove(&vk);
-        }
+            false
+        };
         match vk {
             // 한/영 → Control+Space (시스템 설정 → 키보드 → 단축키 → 입력 소스 의 '이전 입력 소스 선택')
             0x15 if down => self.tap(VK_CONTROL, VK_SPACE),
@@ -476,6 +564,10 @@ impl Injector {
             miles_common::input_source::VK_IME_OFF if down => follow_input_source(true),
             // 한자 → Option+Return (macOS 한국어 입력기의 한자 변환)
             0x19 if down => self.tap(VK_OPTION, VK_RETURN),
+            // 클라이언트의 미션 컨트롤 키 / Spotlight 키 (전체 화면에서 시스템 단축키를 보낼 때)
+            // 누르고 있어도 한 번만 (되풀이하면 열렸다 닫혔다 한다)
+            miles_common::proto::mac_vk::MISSION_CONTROL if fresh => open_mission_control(),
+            miles_common::proto::mac_vk::SPOTLIGHT if fresh => self.open_spotlight(),
             0xAD => self.post_media(Media::Mute, down),
             0xAE => self.post_media(Media::VolumeDown, down),
             0xAF => self.post_media(Media::VolumeUp, down),
@@ -604,5 +696,38 @@ impl Injector {
             }
         }
         self.wheel_rem = (0, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spotlight_shortcut_from_settings() {
+        // 바꾼 적 없음 → 기본 ⌘Space
+        assert_eq!(spotlight_combo(None), Some((VK_SPACE, vec![VK_COMMAND])));
+        // 이 Mac 의 실제 값 형태: [65535, 49, 1048576]
+        assert_eq!(spotlight_combo(Some((true, 49, 1_048_576))), Some((VK_SPACE, vec![VK_COMMAND])));
+        // ⌥⌘Space 로 바꿈
+        assert_eq!(spotlight_combo(Some((true, 49, 0x18_0000))), Some((VK_SPACE, vec![VK_OPTION, VK_COMMAND])));
+        // ⌃⇧S 처럼 다른 키
+        assert_eq!(spotlight_combo(Some((true, 0x01, 0x06_0000))), Some((0x01, vec![VK_CONTROL, VK_SHIFT])));
+        // 꺼 둠 (한/영 전환에 ⌘Space 를 쓰려고) → 누르지 않는다
+        assert_eq!(spotlight_combo(Some((false, 49, 1_048_576))), None);
+        // 키 없음 (65535) / 형식이 다름
+        assert_eq!(spotlight_combo(Some((true, 65535, 1_048_576))), None);
+        assert_eq!(spotlight_combo(Some((true, -1, 0))), None);
+    }
+
+    /// 이 Mac 의 설정을 읽기만 한다 (아무것도 누르지 않음)
+    #[test]
+    fn reads_this_macs_spotlight_shortcut() {
+        let combo = spotlight_shortcut();
+        eprintln!("이 Mac 의 Spotlight 단축키: {combo:?}");
+        if let Some((vk, mods)) = combo {
+            assert!(vk < 0x7F);
+            assert!(mods.len() <= 4);
+        }
     }
 }

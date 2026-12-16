@@ -2,6 +2,8 @@
 
 ## 다음 버전 (mac-only, 미배포)
 
+- 원격 화면이 전체 화면이고 맨 앞에 있으면 ⌘Tab, ⌘Space, Ctrl+←/→, Ctrl+↑, ⌘⇧3/4, 미션 컨트롤·Spotlight 키를 원격 Mac으로 보냅니다. 클라이언트 Mac에 손쉬운 사용 권한이 필요합니다. 트랙패드 3·4손가락 제스처는 늘 클라이언트 Mac이 처리합니다. 끄려면 `system_shortcuts = off`.
+
 - Tailscale 대신 NetBird로 연결합니다. 호스트를 둔 네트워크가 Tailscale 관리 서버를 막아서 바꿨고, Tailscale은 더 이상 지원하지 않습니다.
   - `listen = netbird:47800`: NetBird 주소에서만 접속을 받습니다. NetBird가 연결될 때까지 기다리고, 주소가 바뀌면 다시 엽니다.
   - `allow`의 기기 이름, 활동 기록과 알림의 기기 이름, 대시보드의 다른 기기 목록을 NetBird 기기 목록에서 가져옵니다.

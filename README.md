@@ -110,7 +110,16 @@ MacBook Air 설치부터 기기별 키로 첫 연결까지는 [docs/MACBOOK-AIR.
 
 한/영 전환: 내 Mac에서 평소처럼(Caps Lock 등) 입력 소스를 바꾸면 원격 Mac도 같은 쪽(한국어/ABC)으로 바뀝니다. 클라이언트는 키를 누를 때와 0.3초마다 입력 소스를 확인합니다. 원격만 바꾸려면 오른쪽 ⌘를 누릅니다(원격에 Control+Space를 보냄). 따라가게 하지 않으려면 클라이언트 설정에서 `sync_input_source = false`로 둡니다.
 
-⌘+C, ⌘+클릭, ⌘Q 같은 키는 원격 Mac으로 갑니다. ⌘+Tab, ⌘+Space는 내 Mac이 먼저 가져가니, 원격 화면은 전체 화면으로 쓰는 게 편합니다.
+⌘+C, ⌘+클릭, ⌘Q 같은 키는 원격 Mac으로 갑니다.
+
+**시스템 단축키는 원격 화면이 전체 화면일 때만 원격 Mac으로 갑니다.** 원격 화면 창이 전체 화면이고 맨 앞에 있으면 ⌘Tab, ⌘Space, Ctrl+←/→, Ctrl+↑, ⌘⇧3/4, 미션 컨트롤(F3)·Spotlight(F4) 키를 내 Mac이 가져가지 않고 원격 Mac으로 보냅니다. 창 모드이거나 다른 앱·다른 Space로 가면 내 Mac이 처리합니다.
+
+- **트랙패드 3·4손가락 제스처는 늘 내 Mac이 처리하고 원격으로는 보내지 않습니다.** 전체 화면의 원격 화면에서는 3·4손가락으로 옆 Space로 넘어가거나 미션 컨트롤을 열어 빠져나오면 됩니다. 마우스를 화면 위쪽 끝에 두면 메뉴 막대와 창 버튼이 나오고, control + option + ⌘ + F로도 전체 화면을 끌 수 있습니다.
+- 내 Mac(클라이언트)에 **손쉬운 사용** 권한이 있어야 합니다. 처음 전체 화면에 들어갈 때 macOS가 한 번 묻습니다. 권한이 없으면 창 제목에 안내가 보이고 단축키는 지금처럼 내 Mac이 처리합니다. 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 Miles Desktop을 켜면 바로 적용됩니다.
+- 미션 컨트롤 키는 원격 Mac의 미션 컨트롤을 열고, Spotlight 키는 원격 Mac에 설정된 Spotlight 단축키(기본 ⌘Space)를 누릅니다.
+- 확대/축소·VoiceOver 같은 손쉬운 사용 단축키는 전체 화면에서도 내 Mac이 처리합니다.
+- 끄려면 클라이언트 설정에서 `system_shortcuts = off`로 둡니다.
+- 전체 화면에서 Ctrl+Space나 🌐 키로 입력 소스를 바꾸면 Caps Lock과 같이 내 Mac이 바뀌고 원격 Mac이 따라옵니다 (`sync_input_source = false`면 원격만 바뀜).
 
 ## 누가 제어하고 있는지 알기
 
@@ -151,7 +160,7 @@ MacBook Air 설치부터 기기별 키로 첫 연결까지는 [docs/MACBOOK-AIR.
 예전 설정 파일에 `listen = 0.0.0.0:포트`나 `listen = tailscale:포트`가 있으면, 호스트가 시작할 때 한 번만 `listen = netbird:포트`로 바꿉니다. 원본은 `Miles_Desktop_Host.conf.bak`(이미 있으면 `.bak.1`, `.bak.2` …, 권한 0600)으로 남기고, 대시보드 활동 기록에도 남깁니다. 그 뒤에 일부러 다시 `0.0.0.0`으로 바꾸면 경고만 하고 그대로 둡니다. 다시 `tailscale:`로 바꾸면 지원하지 않는다고 알리고 접속을 받지 않습니다. `listen`이나 `keep_awake` 줄이 없으면 각각 `netbird:47800`, `always`로 동작합니다.
 바꾼 설정은 호스트를 재시작하면 적용됩니다 (위의 `launchctl kickstart` 명령).
 
-**클라이언트: `~/.config/miles_desktop/client.conf`** (없어도 됨): `scroll_speed`, `clipboard`, `fullscreen` 등.
+**클라이언트: `~/.config/miles_desktop/client.conf`** (없어도 됨): `scroll_speed`, `clipboard`, `fullscreen`, `system_shortcuts`(`fullscreen` 기본 / `off`) 등.
 
 ## NetBird 접근 정책으로 포트를 내 기기에만 열기
 
