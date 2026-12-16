@@ -12,6 +12,19 @@ host-status.json
 host-disabled
 ui-theme
 ui-lang
+*.conf.bak*
+*.tmp
+
+# 인증서·개인 키 (코드 서명용 등)
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
 
 # 편집기·OS
 .vscode/
