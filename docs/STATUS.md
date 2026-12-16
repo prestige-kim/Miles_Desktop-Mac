@@ -54,8 +54,8 @@
 2. **서명 고정**: Xcode에서 Apple Development 인증서를 만들고 `SIGN_IDENTITY`로 빌드합니다. 다시 빌드해도 권한이 유지되는지 확인합니다. 이 경로는 인증서가 없어 아직 돌려 보지 못했습니다.
 3. **실기기 확인**: 아래 체크리스트. localhost로 할 수 있는 항목은 끝났고, NetBird·Air가 필요한 항목이 남았습니다.
 4. ~~MacBook Air 쪽 안내~~ ([MACBOOK-AIR.md](MACBOOK-AIR.md), 02ebed0)
-5. **커밋 작성자 이메일**: 현재 컴퓨터 이름(`….local`)이라 GitHub 계정과 연결되지 않습니다. 공개 저장소에 올리기 전에 정합니다.
-6. **배포 방식 결정**: 내 GitHub 저장소로 올릴지, upstream에 PR을 보낼지.
+5. ~~커밋 작성자 이메일~~: 모든 커밋을 GitHub 계정(`prestige-kim`)과 noreply 주소로 바꿈 (2026-12-16)
+6. **배포**: 내 GitHub 저장소에 public으로 올림. `mac-only` 브랜치만 올리고 `backup/` 브랜치는 올리지 않습니다.
 
 ## 실기기 확인 체크리스트
 
