@@ -193,7 +193,11 @@ ctrl_as_command = false
         if args.iter().any(|a| a == "--new-key") {
             let key = secure::generate_key();
             match security::write_key(&config_path, &key) {
-                Ok(()) => println!("새 접속 키: {key}\n(클라이언트 설정의 key 도 바꿔주세요)"),
+                // 출력이 로그 파일이나 다른 프로그램으로 가면 키를 남기지 않는다
+                Ok(()) if std::io::IsTerminal::is_terminal(&std::io::stdout()) => {
+                    println!("새 접속 키: {key}\n(클라이언트 설정의 key 도 바꿔주세요)")
+                }
+                Ok(()) => println!("새 접속 키를 설정 파일에 저장했습니다: {} (클라이언트 설정의 key 도 바꿔주세요)", config_path.display()),
                 Err(e) => eprintln!("키 저장 실패: {e}"),
             }
             return;
