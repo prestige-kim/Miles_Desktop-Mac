@@ -1240,7 +1240,7 @@ footer .sp { flex: 1; }
     const dkc = e.target.closest('[data-dk-copy]');
     if (dkc && S) {
       const k = (S.deviceKeys || []).find((x) => x.name === dkc.dataset.dkCopy);
-      if (k) { send({ cmd: 'copy', text: k.key }); toast(t('toast.dkCopied')); }
+      if (k) { send({ cmd: 'copy', text: k.key, secret: true }); toast(t('toast.dkCopied')); }
     }
     const dkr = e.target.closest('[data-dk-revoke]');
     if (dkr) {
@@ -1252,7 +1252,7 @@ footer .sp { flex: 1; }
     const cp = e.target.closest('[data-copy]');
     if (cp && S) {
       const text = cp.dataset.copy === 'key' ? S.key : (S.netbird && S.netbird.selfIp);
-      if (text) { send({ cmd: 'copy', text }); toast(t(cp.dataset.copy === 'key' ? 'toast.keyCopied' : 'toast.addrCopied')); }
+      if (text) { send({ cmd: 'copy', text, secret: cp.dataset.copy === 'key' }); toast(t(cp.dataset.copy === 'key' ? 'toast.keyCopied' : 'toast.addrCopied')); }
     }
     if (!e.target.closest('#langWrap')) closeLangMenu();
   });

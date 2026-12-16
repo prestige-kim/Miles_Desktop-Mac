@@ -6,7 +6,6 @@
 //! 로그인하면 자동으로 시작되고, 비정상 종료되면 다시 시작된다. 켜기/끄기는 Windows 와 같은
 //! 'host-disabled' 표시 파일로 한다 (호스트는 계속 실행되며 포트만 닫는다).
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -60,12 +59,39 @@ pub fn webview_builder(b: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
 /// macOS: 제목 표시줄은 창 테마(set_theme)를 따른다
 pub fn style_window(_window: &Window, _light: bool) {}
 
-pub fn copy_text(_window: &Window, text: &str) {
-    if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
+/// 텍스트를 클립보드에 넣는다. `secret` 이면 비밀번호 관리자처럼 숨김 항목
+/// (`org.nspasteboard.ConcealedType`)으로 표시해, 클립보드 기록 앱이 남기지 않고
+/// 원격 세션 중이어도 Miles Desktop 클립보드 동기화가 상대 Mac 으로 보내지 않게 한다.
+pub fn copy_text(_window: &Window, text: &str, secret: bool) {
+    objc2::rc::autoreleasepool(|_| {
+        let Some(cls) = objc2::runtime::AnyClass::get(c"NSPasteboard") else { return };
+        let pb: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
+            unsafe { objc2::msg_send![cls, generalPasteboard] };
+        if let Some(pb) = pb {
+            write_pasteboard(&pb, text, secret);
         }
-        let _ = child.wait();
+    });
+}
+
+/// NSPasteboardTypeString 의 값
+const STRING_TYPE: &str = "public.utf8-plain-text";
+/// 비밀번호 관리자들이 쓰는 숨김 표시 (nspasteboard.org 규약). 호스트·클라이언트가 이 표시를 보고 보내지 않는다
+const CONCEALED_TYPE: &str = "org.nspasteboard.ConcealedType";
+
+fn write_pasteboard(pb: &objc2::runtime::AnyObject, text: &str, secret: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::Bool;
+    use objc2_foundation::NSString;
+    let text = NSString::from_str(text);
+    let string_type = NSString::from_str(STRING_TYPE);
+    unsafe {
+        let _: isize = msg_send![pb, clearContents];
+        let _: Bool = msg_send![pb, setString: &*text, forType: &*string_type];
+        if secret {
+            let concealed = NSString::from_str(CONCEALED_TYPE);
+            let empty = NSString::from_str("");
+            let _: Bool = msg_send![pb, setString: &*empty, forType: &*concealed];
+        }
     }
 }
 
@@ -196,3 +222,53 @@ pub fn start_host(paths: &Paths) {
 }
 
 pub fn prepare_client(_cmd: &mut Command) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2_foundation::NSString;
+
+    /// 사용자의 클립보드를 건드리지 않도록 이름 없는 임시 클립보드에 써 본다
+    fn with_private_pasteboard(f: impl FnOnce(&AnyObject)) {
+        objc2::rc::autoreleasepool(|_| {
+            let cls = AnyClass::get(c"NSPasteboard").unwrap();
+            let pb: Retained<AnyObject> = unsafe { msg_send![cls, pasteboardWithUniqueName] };
+            f(&pb);
+            let _: () = unsafe { msg_send![&pb, releaseGlobally] };
+        });
+    }
+
+    fn has_type(pb: &AnyObject, ty: &str) -> bool {
+        let types: Retained<AnyObject> = unsafe { msg_send![pb, types] };
+        let ty = NSString::from_str(ty);
+        let b: Bool = unsafe { msg_send![&types, containsObject: &*ty] };
+        b.as_bool()
+    }
+
+    fn text(pb: &AnyObject) -> Option<String> {
+        let ty = NSString::from_str(STRING_TYPE);
+        let s: Option<Retained<NSString>> = unsafe { msg_send![pb, stringForType: &*ty] };
+        s.map(|s| s.to_string())
+    }
+
+    #[test]
+    fn secret_copy_is_marked_concealed() {
+        with_private_pasteboard(|pb| {
+            write_pasteboard(pb, "ABCDE-FGHJK-LMNPQ-RSTUV", true);
+            assert_eq!(text(pb).as_deref(), Some("ABCDE-FGHJK-LMNPQ-RSTUV"));
+            assert!(has_type(pb, CONCEALED_TYPE));
+        });
+    }
+
+    #[test]
+    fn plain_copy_is_not_concealed() {
+        with_private_pasteboard(|pb| {
+            write_pasteboard(pb, "100.64.0.1", false);
+            assert_eq!(text(pb).as_deref(), Some("100.64.0.1"));
+            assert!(!has_type(pb, CONCEALED_TYPE));
+        });
+    }
+}

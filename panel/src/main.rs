@@ -563,7 +563,7 @@ fn build_webview(
                 set_power(&paths, msg["on"].as_bool().unwrap_or(false));
                 let _ = wake_tx.send(());
             }
-            "copy" => sys::copy_text(&win, &s("text")),
+            "copy" => sys::copy_text(&win, &s("text"), msg["secret"].as_bool().unwrap_or(false)),
             "theme" => {
                 let light = msg["light"].as_bool().unwrap_or(false);
                 save_light(&paths, light);
@@ -592,7 +592,7 @@ fn build_webview(
                 let r = miles_common::keyring::add(&paths.device_keys(), &s("name"));
                 notice.borrow_mut().push(match r {
                     Ok(k) => {
-                        sys::copy_text(&win, &k.key);
+                        sys::copy_text(&win, &k.key, true);
                         json!({ "code": "keyAdded", "name": k.name, "ok": true })
                     }
                     Err(e) => json!({ "code": "keyError", "msg": e }),
